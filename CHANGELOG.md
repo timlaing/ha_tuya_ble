@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning].
 ### Fixed
 
 - **Diagnostics are fully offline**: downloads no longer construct a cloud manager, refresh the schema or capture cloud info. They use the schema and cloud metadata captured at setup, reporting `stored`, `legacy` or `missing` as `schema_source`. No `cloud_device_id_mismatch` marker is emitted: stored cloud metadata withholds the cloud record's ID and `device_id` is the ID captured at setup, so there is no second ID to compare.
+- **Bluetooth Cabinet Lock (`ms` / `gumrixyt`, #220, experimental)**: replace the non-existent DP 47 lock/switch and DP 40 door sensor with the firmware's actual schema: battery DP 8, low-battery alarm DP 21, the writable automatic-lock switch DP 33, and lock/unlock/Open through the passwordless DP 60/61 one-time key pair. The key DPs are redacted and the lock state stays unknown until a bolt report is verified. The key command format follows the standard Tuya BLE lock protocol documented by tuya-local, but has not been proven on this hardware here.
 
 ## [2.10.0] - 2026-11-22
 
