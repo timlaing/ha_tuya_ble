@@ -138,9 +138,11 @@ def _is_probe_candidate(
         for field in fields
     ):
         return False
-    # The exact-UUID path accepts longer cloud IDs, and the authenticated
-    # fallback stands in for it; product-hint probing keeps the tighter bound.
-    max_id_length = 22 if allow_advertised_uuid else 20
+    # Only the advertised-UUID fallback stands in for the exact-UUID path's
+    # longer IDs; product-hint records, including other UUIDs in that mode,
+    # keep the tighter bound.
+    same_uuid = getattr(device, "uuid", None) == advertised_uuid
+    max_id_length = 22 if allow_advertised_uuid and same_uuid else 20
     return (
         len(device.local_key) >= 6
         and len(device.uuid) <= 16
@@ -280,9 +282,10 @@ class HASSTuyaBLEDeviceManager:
         come first (an ambiguous exact lookup found no single identity), then
         records of ``product_id``, then the other eligible records; each group
         is ordered by device ID. Same-UUID records that share a local key but
-        name different cloud IDs are all discarded: the probe cannot tell them
-        apart. The remaining same-UUID records alone are counted, so unrelated
-        records cannot hide an ambiguous set. When none remain, the usual count
+        name different cloud IDs are all discarded, even when one is already
+        configured: the probe cannot tell them apart. The remaining same-UUID
+        records alone are counted, so unrelated records cannot hide an ambiguous
+        set. When none remain, the usual count
         applies. Without a decoded identity (empty ``advertised_uuid``), a
         readable product ID is the only hint and bounds the count the same way;
         it never excludes a record. A hint matching no eligible record is
@@ -316,8 +319,15 @@ class HASSTuyaBLEDeviceManager:
             ),
         )
         if allow_advertised_uuid and advertised_uuid:
+            # Include configured records: a duplicate that is already claimed
+            # must still make its indistinguishable twin ineligible for probing.
             ambiguous_keys = _ambiguous_same_uuid_keys(
-                [device for device in candidates if device.uuid == advertised_uuid],
+                [
+                    device
+                    for device in self._manager.device_map.values()
+                    if device.uuid == advertised_uuid
+                    and _is_probe_candidate(device, advertised_uuid, set(), True)
+                ],
                 advertised_uuid,
             )
             if ambiguous_keys:

@@ -1,5 +1,7 @@
 """Unit tests for the cloud credential manager and helpers."""
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -634,6 +636,40 @@ async def test_probe_candidates_refuses_indistinguishable_same_uuid(
     assert "private-shared-key" not in caplog.text
 
 
+async def test_probe_candidates_configured_duplicate_stays_indistinguishable(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A claimed twin still makes its unclaimed duplicate ineligible."""
+    MockConfigEntry(domain=DOMAIN, data={CONF_DEVICE_ID: "a-claimed"}).add_to_hass(hass)
+    devices = [
+        make_device(
+            id="a-claimed",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+        make_device(
+            id="b-valid",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tuya_ble.cloud"):
+        count, candidates = await manager.get_probe_candidates(
+            "advertised-uuid", "target", allow_advertised_uuid=True
+        )
+    assert count == 0
+    assert not list(candidates)
+    assert (
+        "Skipping 2 indistinguishable cloud records for Tuya UUID advertised-uuid"
+        in caplog.text
+    )
+    assert "private-shared-key" not in caplog.text
+
+
 async def test_probe_candidates_keeps_same_uuid_records_with_distinct_keys(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -683,7 +719,8 @@ async def test_probe_candidates_long_cloud_ids_need_opt_in(
         "advertised-uuid", "target", allow_advertised_uuid=True
     )
     assert count == 1
-    assert [credentials.device_id for credentials in candidates] == [same.id, other.id]
+    # Only the same-UUID record gets the wider bound; the other is rejected.
+    assert [credentials.device_id for credentials in candidates] == [same.id]
 
     count, candidates = await manager.get_probe_candidates("advertised-uuid", "target")
     assert count == 0
@@ -693,8 +730,8 @@ async def test_probe_candidates_long_cloud_ids_need_opt_in(
     count, candidates = await hint_manager.get_probe_candidates(
         "advertised-uuid", "target", allow_advertised_uuid=True
     )
-    assert count == 1
-    assert [credentials.device_id for credentials in candidates] == [other.id]
+    assert count == 0
+    assert not list(candidates)
 
 
 async def test_probe_candidates_same_uuid_precedes_product_matches(
@@ -732,7 +769,7 @@ async def test_probe_candidates_advertised_uuid_keeps_eligibility_filters(
     """The opt-in does not unclaim configured IDs or accept bad credentials."""
     MockConfigEntry(domain=DOMAIN, data={CONF_DEVICE_ID: "a-claimed"}).add_to_hass(hass)
     devices = [
-        make_device(id="a-claimed", uuid="advertised-uuid", local_key="123456"),
+        make_device(id="a-claimed", uuid="advertised-uuid", local_key="abcdef"),
         make_device(id="b-valid", uuid="advertised-uuid", local_key="123456"),
         make_device(id="c-short", uuid="advertised-uuid", local_key="short"),
         make_device(id="d-no-uuid", uuid=None, local_key="123456"),
