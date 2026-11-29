@@ -252,9 +252,13 @@ to settle a bug — it distinguishes a device that reports a data point incremen
 Treating full values as increments is the usual explanation for a number that looks too large.
 
 The schema is captured once at setup and stored on the config entry, so a download works
-even when the device is offline or the cloud is unreachable. When re-authentication
-credentials are available the integration refreshes the schema from the cloud first; if
-that fails it falls back to the stored copy and says so in the `schema_source` field.
+even when the device is offline or the cloud is unreachable. Diagnostics are entirely
+offline: they never construct a cloud client or refresh credentials. `schema_source` is
+`stored` for the captured schema, `legacy` for entries that only have the older
+function/status-range lists, and `missing` when neither is usable. There is no offline
+cloud-device-ID mismatch field: stored cloud metadata deliberately withholds the cloud
+record's ID, and `device_id` is the ID captured at setup, so there is no second ID to
+compare.
 
 Secrets are removed before the file is written — local key, access and refresh tokens, user
 code, terminal ID and cloud endpoint. The MAC `uuid`, the cloud `device_id`, product and

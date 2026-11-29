@@ -234,12 +234,10 @@ async def test_refreshed_check_is_redacted_in_diagnostics(hass: HomeAssistant) -
     with (
         patch(CLOUD, return_value=manager),
         patch.object(hass.config_entries, "async_schedule_reload"),
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager",
-            return_value=manager,
-        ),
     ):
         await flow.async_step_refresh_unlock_check({})
+        # Diagnostics export stored data only; the refreshed check was just
+        # persisted by the options flow, so it must still be redacted here.
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["identity"]["ble_unlock_check_stored"]
     assert MEMBER3_CHECK not in repr(diagnostics)

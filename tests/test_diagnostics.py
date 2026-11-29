@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import logging
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 import pytest
@@ -81,11 +82,17 @@ _STATUS_RANGE = {
     ),
 }
 
-_CLOUD_DEVICE = SimpleNamespace(
-    uuid="1234567890abcdef",
-    local_strategy=_STRATEGY,
-    status_range=_STATUS_RANGE,
-)
+
+@pytest.fixture(autouse=True)
+def _no_cloud_calls() -> Iterator[None]:
+    """Fail a diagnostics test if it builds a cloud manager or SDK client."""
+    with (
+        patch("custom_components.tuya_ble.cloud.HASSTuyaBLEDeviceManager") as manager,
+        patch("custom_components.tuya_ble.cloud.Manager") as sdk,
+    ):
+        yield
+        manager.assert_not_called()
+        sdk.assert_not_called()
 
 
 def _schema(captured_at: str = "2026-09-30T00:00:00+00:00") -> dict[str, Any]:
@@ -190,12 +197,13 @@ async def test_config_entry_diagnostics_shape(hass: HomeAssistant) -> None:
     assert payload["cloud_info"] == {}
     assert payload["schema_captured_at"] == "2026-09-30T00:00:00+00:00"
     assert payload["identity"]["uuid"] == "1234567890abcdef"
+    assert "cloud_device_id_mismatch" not in payload["identity"]
     assert payload["descriptor"]["resolved"] is True
     assert payload["home_assistant"]["devices"] == []
 
 
-async def test_mismatched_cloud_uuid_refresh_is_visible(hass: HomeAssistant) -> None:
-    """Refresh using cloud identity and export both non-secret UUIDs."""
+async def test_mismatched_cloud_uuid_is_exported_offline(hass: HomeAssistant) -> None:
+    """Both stored UUIDs are exported without contacting the cloud."""
     data = _entry_data()
     data[CONF_CLOUD_UUID] = "cloud-identity"
     entry = _add_entry(
@@ -203,16 +211,13 @@ async def test_mismatched_cloud_uuid_refresh_is_visible(hass: HomeAssistant) -> 
         data=data,
         options={CONF_TOKEN_INFO: {"access_token": "synthetic"}},
     )
-    with patch(
-        "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-    ) as factory:
-        factory.return_value.get_cloud_device_by_uuid = AsyncMock(return_value=None)
-        payload = await async_get_config_entry_diagnostics(hass, entry)
-    factory.return_value.get_cloud_device_by_uuid.assert_awaited_once_with(
-        "cloud-identity", force_update=True
-    )
+
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert payload["schema_source"] == "stored"
     assert payload["identity"]["uuid"] == data[CONF_UUID]
     assert payload["identity"][CONF_CLOUD_UUID] == "cloud-identity"
+    assert "cloud_device_id_mismatch" not in payload["identity"]
 
 
 async def test_exact_cloud_uuid_matches_exported_pairing_uuid(
@@ -368,8 +373,8 @@ async def test_diagnostics_redact_token_blob(hass: HomeAssistant) -> None:
     assert "secret.example.com" not in serialized
 
 
-async def test_diagnostics_refresh_from_reauth_tokens(hass: HomeAssistant) -> None:
-    """With re-auth tokens on hand the schema is re-fetched from the cloud."""
+async def test_diagnostics_ignores_reauth_tokens(hass: HomeAssistant) -> None:
+    """Stored tokens never trigger a capture or a cloud call during export."""
     entry = _add_entry(
         hass,
         options={
@@ -377,32 +382,22 @@ async def test_diagnostics_refresh_from_reauth_tokens(hass: HomeAssistant) -> No
             CONF_ENDPOINT: "https://endpoint.example.com",
         },
     )
-    captured = _schema("2026-09-30T12:00:00+00:00")
 
     with (
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_local_schema",
-            return_value=captured,
-        ) as capture,
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
+        patch("custom_components.tuya_ble.cloud.capture_local_schema") as capture,
+        patch("custom_components.tuya_ble.cloud.capture_cloud_info") as snapshot,
     ):
-        manager = manager_cls.return_value
-        manager.get_cloud_device_by_uuid = AsyncMock(return_value=_CLOUD_DEVICE)
         payload = await async_get_config_entry_diagnostics(hass, entry)
 
-    manager.get_cloud_device_by_uuid.assert_awaited_once_with(
-        "1234567890abcdef", force_update=True
-    )
-    capture.assert_called_once_with(_CLOUD_DEVICE)
-    assert payload["schema_source"] == "cloud_refresh"
-    assert payload["schema_captured_at"] == "2026-09-30T12:00:00+00:00"
+    capture.assert_not_called()
+    snapshot.assert_not_called()
+    assert payload["schema_source"] == "stored"
+    assert payload["schema_captured_at"] == "2026-09-30T00:00:00+00:00"
     assert len(payload["cloud_schema"]["local_strategy"]) == 2
 
 
-async def test_diagnostics_do_not_persist_refreshed_tokens(hass: HomeAssistant) -> None:
-    """The refresh path must not write the tokens it just used."""
+async def test_diagnostics_does_not_write_entry(hass: HomeAssistant) -> None:
+    """A download is read-only, even for an entry with re-auth tokens."""
     entry = _add_entry(
         hass,
         options={
@@ -411,80 +406,37 @@ async def test_diagnostics_do_not_persist_refreshed_tokens(hass: HomeAssistant) 
     )
     before = dict(entry.options)
 
-    with (
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_local_schema",
-            return_value=_schema(),
-        ),
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
-    ):
-        manager_cls.return_value.get_cloud_device_by_uuid = AsyncMock(
-            return_value=_CLOUD_DEVICE
-        )
-        with patch.object(hass.config_entries, "async_update_entry") as update:
-            await async_get_config_entry_diagnostics(hass, entry)
+    with patch.object(hass.config_entries, "async_update_entry") as update:
+        await async_get_config_entry_diagnostics(hass, entry)
 
     update.assert_not_called()
     assert entry.options == before
 
 
-@pytest.mark.parametrize(
-    ("failure", "expected_debug"),
-    [
-        (RuntimeError("boom"), "Diagnostics schema refresh failed"),
-        (None, "found no matching cloud device"),
-    ],
-)
-async def test_diagnostics_fall_back_when_refresh_fails(
-    hass: HomeAssistant, failure: Exception | None, expected_debug: str, caplog: Any
-) -> None:
-    """A failed refresh silently falls back to the stored schema."""
+async def test_diagnostics_never_call_the_cloud(hass: HomeAssistant) -> None:
+    """Both diagnostics endpoints stay offline, with or without token options."""
     entry = _add_entry(
         hass,
         options={CONF_TOKEN_INFO: {"access_token": "access-abc"}},
     )
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "1234567890abcdef")},
+        name="Device",
+    )
 
-    with (
-        patch("custom_components.tuya_ble.diagnostics.capture_local_schema") as capture,
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
-    ):
-        manager = manager_cls.return_value
-        manager.get_cloud_device_by_uuid = AsyncMock(
-            side_effect=failure, return_value=None
-        )
-        with caplog.at_level(logging.DEBUG):
-            payload = await async_get_config_entry_diagnostics(hass, entry)
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+    device_payload = await async_get_device_diagnostics(hass, entry, device)
 
-    capture.assert_not_called()
     assert payload["schema_source"] == "stored"
-    assert len(payload["cloud_schema"]["local_strategy"]) == 2
-    assert expected_debug in caplog.text
+    assert device_payload["schema_source"] == "stored"
 
 
-async def test_diagnostics_without_tokens_never_call_the_cloud(
-    hass: HomeAssistant,
-) -> None:
-    """Without re-auth tokens no cloud call is attempted at all."""
-    entry = _add_entry(hass)
-
-    with patch(
-        "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-    ) as manager_cls:
-        payload = await async_get_config_entry_diagnostics(hass, entry)
-
-    manager_cls.assert_not_called()
-    assert payload["schema_source"] == "stored"
-
-
-@pytest.mark.parametrize("schema", ["absent", "empty"])
+@pytest.mark.parametrize("schema", ["absent", "empty", "corrupt", "status_only"])
 async def test_diagnostics_legacy_entry_without_local_schema(
     hass: HomeAssistant, schema: str
 ) -> None:
-    """A legacy entry with cloud schema but no provenance is reported as such.
+    """A legacy entry with runtime schema but no provenance is reported as such.
 
     Regression test for #85: the runtime function/status-range sections are a
     usable schema, so their presence must not be reported as "missing".
@@ -492,8 +444,13 @@ async def test_diagnostics_legacy_entry_without_local_schema(
     entry_data = _entry_data()
     if schema == "absent":
         del entry_data[CONF_LOCAL_SCHEMA]
+    elif schema == "empty":
+        entry_data[CONF_LOCAL_SCHEMA] = {}
+    elif schema == "corrupt":
+        entry_data[CONF_LOCAL_SCHEMA] = "not-a-schema"
     else:
         entry_data[CONF_LOCAL_SCHEMA] = {}
+        del entry_data[CONF_FUNCTIONS]
     entry = _add_entry(hass, data=entry_data)
 
     payload = await async_get_config_entry_diagnostics(hass, entry)
@@ -528,43 +485,17 @@ async def test_diagnostics_entry_without_functions_and_status_range(
     assert payload["identity"]["address"] == "AA:BB:CC:DD:EE:FF"
 
 
-async def test_diagnostics_empty_refresh_falls_back_to_legacy(
+async def test_diagnostics_empty_stored_schema_falls_back_to_legacy(
     hass: HomeAssistant,
 ) -> None:
-    """An empty cloud refresh must not be labelled as a usable schema."""
+    """A captured blob with no DP metadata must not be labelled as usable."""
     entry = _add_entry(
         hass,
-        data={
-            "address": "AA:BB:CC:DD:EE:FF",
-            CONF_UUID: "1234567890abcdef",
-            CONF_CATEGORY: "wk",
-            CONF_PRODUCT_ID: "drlajpqc",
-            CONF_FUNCTIONS: [{"code": "switch_1", "dp_id": 1}],
-            CONF_STATUS_RANGE: [{"code": "switch_1", "dp_id": 1}],
-        },
-        options={
-            CONF_TOKEN_INFO: {"access_token": "access-abc"},
-            CONF_ENDPOINT: "https://endpoint.example.com",
-        },
+        data=_entry_data()
+        | {CONF_LOCAL_SCHEMA: {"captured_at": "2026-09-30T00:00:00+00:00"}},
     )
 
-    with (
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_local_schema",
-            return_value={
-                "captured_at": "2026-09-30T12:00:00+00:00",
-                "local_strategy": [],
-                "status_range": [],
-            },
-        ),
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
-    ):
-        manager_cls.return_value.get_cloud_device_by_uuid = AsyncMock(
-            return_value=_CLOUD_DEVICE
-        )
-        payload = await async_get_config_entry_diagnostics(hass, entry)
+    payload = await async_get_config_entry_diagnostics(hass, entry)
 
     assert payload["schema_source"] == "legacy"
     assert payload["schema_captured_at"] is None
@@ -572,10 +503,10 @@ async def test_diagnostics_empty_refresh_falls_back_to_legacy(
     assert payload["cloud_schema"]["status_range"] == [{"code": "switch_1", "dp_id": 1}]
 
 
-async def test_diagnostics_empty_refresh_without_runtime_lists_is_missing(
+async def test_diagnostics_empty_stored_schema_without_runtime_lists_is_missing(
     hass: HomeAssistant,
 ) -> None:
-    """An empty refresh with no runtime fallback is reported as missing."""
+    """A captured blob with no DP metadata and no runtime fallback is missing."""
     entry = _add_entry(
         hass,
         data={
@@ -583,26 +514,15 @@ async def test_diagnostics_empty_refresh_without_runtime_lists_is_missing(
             CONF_UUID: "1234567890abcdef",
             CONF_CATEGORY: "wk",
             CONF_PRODUCT_ID: "drlajpqc",
-        },
-        options={
-            CONF_TOKEN_INFO: {"access_token": "access-abc"},
-            CONF_ENDPOINT: "https://endpoint.example.com",
+            CONF_LOCAL_SCHEMA: {
+                "captured_at": "2026-09-30T00:00:00+00:00",
+                "local_strategy": [],
+                "status_range": [],
+            },
         },
     )
 
-    with (
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_local_schema",
-            return_value={"captured_at": "2026-09-30T12:00:00+00:00"},
-        ),
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
-    ):
-        manager_cls.return_value.get_cloud_device_by_uuid = AsyncMock(
-            return_value=_CLOUD_DEVICE
-        )
-        payload = await async_get_config_entry_diagnostics(hass, entry)
+    payload = await async_get_config_entry_diagnostics(hass, entry)
 
     assert payload["schema_source"] == "missing"
     assert payload["schema_captured_at"] is None
@@ -632,39 +552,54 @@ async def test_diagnostics_expose_stored_cloud_info(hass: HomeAssistant) -> None
     assert "ip" not in payload["cloud_info"]
 
 
-async def test_diagnostics_refresh_captures_fresh_cloud_info(
+async def test_diagnostics_stored_cloud_info_is_not_refreshed(
     hass: HomeAssistant,
 ) -> None:
-    """A cloud refresh replaces the stored snapshot with the freshly fetched one."""
+    """Even with tokens available the stored snapshot is exported unchanged."""
     entry = _add_entry(
         hass,
         data=_entry_data() | {CONF_CLOUD_INFO: {"captured_at": "old", "online": False}},
-        options={
-            CONF_TOKEN_INFO: {"access_token": "access-abc"},
-            CONF_ENDPOINT: "https://endpoint.example.com",
-        },
+        options={CONF_TOKEN_INFO: {"access_token": "access-abc"}},
     )
 
-    with (
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_local_schema",
-            return_value=_schema(),
-        ),
-        patch(
-            "custom_components.tuya_ble.diagnostics.capture_cloud_info",
-            return_value={"captured_at": "fresh", "online": True},
-        ) as capture,
-        patch(
-            "custom_components.tuya_ble.diagnostics.HASSTuyaBLEDeviceManager"
-        ) as manager_cls,
-    ):
-        manager_cls.return_value.get_cloud_device_by_uuid = AsyncMock(
-            return_value=_CLOUD_DEVICE
-        )
+    with patch("custom_components.tuya_ble.cloud.capture_cloud_info") as capture:
         payload = await async_get_config_entry_diagnostics(hass, entry)
 
-    capture.assert_called_once_with(_CLOUD_DEVICE)
-    assert payload["cloud_info"] == {"captured_at": "fresh", "online": True}
+    capture.assert_not_called()
+    assert payload["cloud_info"] == {"captured_at": "old", "online": False}
+
+
+async def test_diagnostics_has_no_offline_cloud_id_mismatch(
+    hass: HomeAssistant,
+) -> None:
+    """No cloud ID mismatch marker is invented from stored identity data.
+
+    The cloud record's `id` is excluded from the cloud_info allowlist, so only
+    a redacted shape can be stored there; CONF_DEVICE_ID is that same ID from
+    setup. With no second ID to compare, the field is omitted entirely.
+    """
+    data = _entry_data() | {
+        CONF_DEVICE_ID: "configured-cloud-id",
+        CONF_CLOUD_INFO: {
+            "captured_at": "2026-09-30T00:00:00+00:00",
+            "fields": {"id": "<redacted str, 20 chars>"},
+            # A legacy raw field must not be used to fabricate a comparison.
+            "id": "other-cloud-id",
+        },
+        CONF_MOBILE_SNAPSHOT: capture_mobile_snapshot(
+            "tuya_smart",
+            {"device": {"devId": "other-cloud-id", "productVer": "1.2"}},
+            {"device": True},
+        ),
+    }
+    entry = _add_entry(hass, data=data)
+
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert payload["identity"]["device_id"] == "configured-cloud-id"
+    assert "cloud_device_id_mismatch" not in payload["identity"]
+    assert "cloud_device_id_mismatch" not in payload
+    assert "other-cloud-id" not in repr(payload)
 
 
 async def test_diagnostics_export_redacted_cloud_field_map(hass: HomeAssistant) -> None:
@@ -777,3 +712,56 @@ async def test_diagnostics_security_v2_state_from_stored_advertisement(
     assert "abcdefgh" not in repr(payload["device"])
     assert "1234567890abcdef" not in repr(payload["device"])
     assert "not-a-real-key" not in repr(payload)
+
+
+async def test_diagnostics_security_v2_state_from_device_info(
+    hass: HomeAssistant,
+) -> None:
+    """A DEVICE_INFO reply alone reports its announced Security V2 flags."""
+    entry = _add_entry(hass)
+    device = _live_device(hass, entry)
+    device._device_info_security = cast(  # pylint: disable=protected-access
+        Any, SimpleNamespace(raw=0x06, security_v2=True, security_v2_enabled=True)
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert payload["device"]["security_v2_state"] == {
+        "advertisement": None,
+        "device_info": {
+            "flags": "06",
+            "supported": True,
+            "enabled": True,
+        },
+    }
+
+
+async def test_diagnostics_withholds_descriptor_sensitive_datapoint(
+    hass: HomeAssistant,
+) -> None:
+    """A descriptor-marked DP keeps its type and shape but loses its value."""
+    data = _entry_data() | {
+        CONF_CATEGORY: "jtmspro",
+        CONF_PRODUCT_ID: "2hmqh0ty",
+    }
+    entry = _add_entry(hass, data=data)
+    device = _live_device(hass, entry)
+    device.datapoints.update_from_device(
+        71,
+        0.0,
+        0,
+        TuyaBLEDataPointType.DT_RAW,
+        b"cloud-secret",
+        raw_value=b"raw-secret",
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert payload["live"]["71"] == {
+        "type": "DT_RAW",
+        "value": REDACTED,
+        "raw": REDACTED,
+        "changed_by_device": False,
+    }
+    assert "cloud-secret" not in repr(payload)
+    assert "raw-secret" not in repr(payload)

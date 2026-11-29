@@ -7,11 +7,15 @@ only keeps a narrow slice of the schema — the codes present in
 — and captures it once at setup. That is enough to drive the entities but not
 enough to explain a mis-scaled or mis-decoded value, so the full local strategy
 is captured at setup and exported here alongside the live data points.
+
+Diagnostics are strictly offline: every section is built from the config entry
+and the current Home Assistant state. No cloud manager is constructed and no
+network request is made, so a download works while offline and cannot refresh
+or persist credentials.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
@@ -22,12 +26,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
-from .cloud import (
-    HASSTuyaBLEDeviceManager,
-    capture_cloud_info,
-    capture_local_schema,
-    filter_cloud_info,
-)
+from .cloud import filter_cloud_info
 from .const import (
     CONF_ADVERTISED_UUID,
     CONF_BLE_UNLOCK_CHECK,
@@ -58,11 +57,7 @@ from .device_registry import get_registry
 from .mobile_snapshot import filter_mobile_snapshot
 
 if TYPE_CHECKING:
-    from tuya_sharing import CustomerDevice
-
     from .tuya_ble import TuyaBLEDataPoint, TuyaBLEDevice
-
-_LOGGER = logging.getLogger(__name__)
 
 # The BLE local key is the only secret needed to talk to the device, and the
 # token set is enough to act on the user's cloud account. Both BLE and cloud
@@ -90,49 +85,12 @@ _TO_REDACT = frozenset({
     "uid",
 })
 
-# Only a re-authentication leaves tokens on the entry; the QR login of the
-# initial config flow never persists them.
-_ACCESS_TOKEN = "access_token"
-
 
 def _serialize_value(value: Any) -> Any:
     """Return a JSON-safe representation of a data point value."""
     if isinstance(value, bytes):
         return value.hex()
     return value
-
-
-async def _async_refresh_cloud_device(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    uuid: str,
-) -> CustomerDevice | None:
-    """Re-fetch the cloud device, but only if re-auth tokens are on hand.
-
-    Diagnostics must never be the thing that fails, and must never persist new
-    credentials, so this returns None — letting the caller fall back to the
-    data captured at setup — whenever the entry carries no usable token or the
-    fetch fails.
-    """
-    token_info = entry.options.get(CONF_TOKEN_INFO) or {}
-    if not token_info.get(_ACCESS_TOKEN):
-        return None
-
-    manager = HASSTuyaBLEDeviceManager(hass, dict(entry.options))
-    try:
-        device = await manager.get_cloud_device_by_uuid(uuid, force_update=True)
-    except Exception as err:  # pylint: disable=broad-exception-caught
-        # Deliberately broad: the SDK raises its own error types, and a
-        # diagnostics download must degrade to the stored schema rather than
-        # surface an error to the user.
-        _LOGGER.debug("Diagnostics schema refresh failed: %s", err)
-        return None
-
-    if device is None:
-        _LOGGER.debug("Diagnostics schema refresh found no matching cloud device")
-        return None
-
-    return device
 
 
 def _schema_has_content(schema: Any) -> bool:
@@ -142,22 +100,15 @@ def _schema_has_content(schema: Any) -> bool:
     return bool(schema.get("local_strategy") or schema.get("status_range"))
 
 
-def _select_schema(
-    refreshed: CustomerDevice | None,
-    entry: ConfigEntry,
-) -> tuple[dict[str, Any] | None, str]:
-    """Choose the schema to export and label where it came from.
+def _select_schema(entry: ConfigEntry) -> tuple[dict[str, Any] | None, str]:
+    """Choose the stored schema to export and label where it came from.
 
-    A refreshed schema wins only when it actually carries DP metadata, so an
-    empty refresh falls back to the schema captured at setup. ``legacy`` marks
-    runtime function/status-range sections that have no captured schema or
-    provenance, and ``missing`` is reserved for entries with no usable schema
-    at all, so a populated section is never mistaken for absent data.
+    ``stored`` means a complete capture made at setup, ``legacy`` marks runtime
+    function/status-range sections that have no captured schema or provenance,
+    and ``missing`` is reserved for entries with no usable schema at all, so a
+    populated section is never mistaken for absent data. There is no online
+    source: a download must work without a cloud connection.
     """
-    if refreshed is not None:
-        captured = capture_local_schema(refreshed)
-        if _schema_has_content(captured):
-            return captured, "cloud_refresh"
     stored = entry.data.get(CONF_LOCAL_SCHEMA)
     if _schema_has_content(stored):
         return stored, "stored"
@@ -331,16 +282,11 @@ async def _async_diagnostics(
 
     category = entry.data[CONF_CATEGORY]
     product_id = entry.data[CONF_PRODUCT_ID]
-    cloud_uuid = entry.data.get(CONF_CLOUD_UUID, entry.data[CONF_UUID])
-
-    cloud_device = await _async_refresh_cloud_device(hass, entry, cloud_uuid)
-    schema, schema_source = _select_schema(cloud_device, entry)
-    # Fresh captures are already allowlisted; stored snapshots may predate it,
-    # so they are filtered down on export as well.
+    schema, schema_source = _select_schema(entry)
+    # Stored snapshots may predate the capture allowlist, so they are filtered
+    # down on export as well.
     cloud_info: dict[str, Any] = filter_cloud_info(
-        capture_cloud_info(cloud_device)
-        if cloud_device is not None
-        else entry.data.get(CONF_CLOUD_INFO) or {}
+        entry.data.get(CONF_CLOUD_INFO) or {}
     )
     # Already reduced to allowlisted values and type/size descriptions, so it
     # bypasses name-based redaction, which would hide e.g. the sec_key's size.
@@ -371,6 +317,11 @@ async def _async_diagnostics(
             CONF_ADVERTISED_UUID: entry.data.get(CONF_ADVERTISED_UUID),
             CONF_CLOUD_UUID: entry.data.get(CONF_CLOUD_UUID),
             "device_id": entry.data.get(CONF_DEVICE_ID),
+            # No offline `cloud_device_id_mismatch` is emitted: the stored
+            # cloud_info deliberately withholds the cloud record's `id`, and
+            # CONF_DEVICE_ID is that same ID captured at setup, so stored data
+            # offers no second ID to compare. Only a cloud refresh could find
+            # a different ID, and diagnostics never refresh.
             "category": category,
             "product_id": product_id,
             "device_name": entry.data.get(CONF_DEVICE_NAME),
