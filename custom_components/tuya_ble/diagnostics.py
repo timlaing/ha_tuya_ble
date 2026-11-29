@@ -49,6 +49,7 @@ from .const import (
     CONF_STATUS_RANGE,
     CONF_TERMINAL_ID,
     CONF_TOKEN_INFO,
+    CONF_UNVERIFIED,
     CONF_USER_CODE,
     CONF_UUID,
     DOMAIN,
@@ -339,6 +340,7 @@ def _diagnostics(
             ),
             CONF_SECURITY_MODE: entry.data.get(CONF_SECURITY_MODE),
             "ble_unlock_check_stored": bool(entry.data.get(CONF_BLE_UNLOCK_CHECK)),
+            "unverified": bool(entry.data.get(CONF_UNVERIFIED, False)),
         },
         "home_assistant": _home_assistant_section(hass, entry, device),
     }

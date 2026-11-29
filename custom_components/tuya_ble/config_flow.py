@@ -409,10 +409,11 @@ class TuyaBLEConfigFlow(
         advertisement: TuyaBLEAdvertisementInfo,
         credentials: TuyaBLEDeviceCredentials,
         pairing_uuid: str | None,
+        unverified: bool = False,
     ) -> ConfigFlowResult:
-        """Persist both original identities and the verified BLE pairing UUID."""
+        """Persist both identities, the pairing UUID and unverified acceptance."""
         entry_data = build_entry_data(
-            discovery_info, advertisement, credentials, pairing_uuid
+            discovery_info, advertisement, credentials, pairing_uuid, unverified
         )
         entry_data.update(self._mobile_entry_updates())
         _LOGGER.debug(
