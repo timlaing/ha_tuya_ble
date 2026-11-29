@@ -818,7 +818,6 @@
   "issues": {
     "cloud_credentials_drifted": {
       "title": "Tuya BLE cloud credentials changed",
-      "description": "{count} configured device(s) no longer match the Tuya cloud. Open the repair to choose a refresh; no keys were changed automatically.",
       "fix_flow": {
         "step": {
           "confirm": {
