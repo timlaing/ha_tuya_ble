@@ -42,7 +42,11 @@ class CandidateManager(FakeManager):
         self.candidates = candidates
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         return len(self.candidates), iter(self.candidates)
 

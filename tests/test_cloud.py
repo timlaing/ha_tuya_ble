@@ -6,11 +6,13 @@ from collections.abc import Callable
 import logging
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tuya_ble.cloud import (
     _REDACTED_UNLOCK_CHECK,
@@ -28,6 +30,9 @@ from custom_components.tuya_ble.cloud import (
     filter_cloud_info,
     install_unlock_check_redaction,
 )
+from custom_components.tuya_ble.const import CONF_DEVICE_ID, DOMAIN
+from custom_components.tuya_ble.tuya_ble import ProbeOutcome
+from tests.test_config_flow_probe import _flow
 from tests.test_lock_handlers import MEMBER1_CHECK
 
 
@@ -205,6 +210,19 @@ def _manager(response: Any = None, devices: Any = None) -> Any:
     mgr._manager = fake  # pylint: disable=protected-access
     mgr._hass = hass  # type: ignore[assignment]  # pylint: disable=protected-access
     return mgr
+
+
+def _real_manager(hass: HomeAssistant, devices: list[Any]) -> HASSTuyaBLEDeviceManager:
+    """Attach a fake SDK cache to a real cloud manager using the real HA instance."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(  # pylint: disable=protected-access
+        Any,
+        SimpleNamespace(
+            device_map={device.id: device for device in devices},
+            update_device_cache=Mock(),
+        ),
+    )
+    return manager
 
 
 async def test_no_match_returns_none() -> None:
@@ -554,6 +572,225 @@ async def test_get_cloud_device_by_uuid_initializes_manager() -> None:
 
     with patch.object(mgr, "initialize", new=fake_initialize):
         assert await mgr.get_cloud_device_by_uuid("uuid") is device
+
+
+async def test_ambiguous_uuid_is_not_resolved_to_one_record(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Distinct cloud records sharing a UUID cannot win by iteration order."""
+    shared_key = "0123456789abcdef"
+    devices = [
+        make_device(id="first-id", uuid="uuid", local_key=shared_key),
+        make_device(id="second-id", uuid="uuid", local_key=shared_key),
+    ]
+    manager = _real_manager(hass, devices)
+
+    with patch("custom_components.tuya_ble.cloud._LOGGER.warning") as warning:
+        assert await manager.get_cloud_device_by_uuid("uuid") is None
+    warning.assert_called_once_with("Multiple Tuya cloud devices match UUID %s", "uuid")
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert await manager.get_device_credentials_by_uuid("uuid") is None
+
+    assert "Multiple Tuya cloud devices match UUID uuid" in caplog.text
+    assert "first-id" not in caplog.text
+    assert "second-id" not in caplog.text
+    assert shared_key not in caplog.text
+
+
+async def test_probe_candidates_ambiguous_uuid_are_first_and_bound_count(
+    hass: HomeAssistant,
+) -> None:
+    """Same-UUID records lead, cap the count, and keep all later fallbacks."""
+    devices = [
+        make_device(
+            id=f"z-other-{index}",
+            uuid=f"other-{index}",
+            product_id="target",
+            local_key="123456",
+        )
+        for index in range(5)
+    ]
+    devices.extend([
+        make_device(id="m-product", uuid="p", product_id="target", local_key="123456"),
+        make_device(id="b-same", uuid="uuid", product_id="other", local_key="123456"),
+        make_device(id="a-same", uuid="uuid", product_id="target", local_key="123456"),
+    ])
+    manager = _real_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "uuid", "target", allow_advertised_uuid=True
+    )
+
+    assert count == 2
+    assert [credentials.device_id for credentials in candidates] == [
+        "a-same",
+        "b-same",
+        "m-product",
+        *(f"z-other-{index}" for index in range(5)),
+    ]
+
+
+async def test_probe_candidates_same_uuid_keeps_configured_exclusion(
+    hass: HomeAssistant,
+) -> None:
+    """An already configured cloud ID stays excluded even with the flag set."""
+    MockConfigEntry(domain=DOMAIN, data={CONF_DEVICE_ID: "claimed"}).add_to_hass(hass)
+    devices = [
+        make_device(id="claimed", uuid="uuid", local_key="123456"),
+        make_device(id="free", uuid="uuid", local_key="123456"),
+    ]
+    manager = _real_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "uuid", "pid", allow_advertised_uuid=True
+    )
+
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == ["free"]
+
+
+async def test_probe_candidates_same_uuid_keeps_field_validation(
+    hass: HomeAssistant,
+) -> None:
+    """No UUID match relaxes the credential-complete requirement."""
+    devices = [
+        make_device(id="valid", uuid="uuid", local_key="123456"),
+        make_device(id="short-key", uuid="uuid", local_key="short"),
+        make_device(id="no-uuid", uuid=None, local_key="123456"),
+        make_device(id="no-category", uuid="uuid", category="", local_key="123456"),
+        make_device(id="no-product", uuid="uuid", product_id=None, local_key="123456"),
+    ]
+    manager = _real_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "uuid", "pid", allow_advertised_uuid=True
+    )
+
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == ["valid"]
+
+
+async def test_probe_candidates_same_uuid_duplicates_are_kept(
+    hass: HomeAssistant,
+) -> None:
+    """Records sharing a UUID and local key are both offered to the probe."""
+    devices = [
+        make_device(id="first", uuid="uuid", local_key="shared-key"),
+        make_device(id="second", uuid="uuid", local_key="shared-key"),
+    ]
+    manager = _real_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "uuid", "pid", allow_advertised_uuid=True
+    )
+
+    assert count == 2
+    assert [credentials.device_id for credentials in candidates] == [
+        "first",
+        "second",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("allow", "advertised_uuid", "expected"),
+    [
+        # The longer bound applies only to a matching UUID with the flag set.
+        (True, "ble-uuid", ["a" * 22, "b" * 20]),
+        # Without the flag, the exact-UUID record is not a probe candidate.
+        (False, "ble-uuid", ["b" * 20]),
+        # With the flag, a non-matching record keeps the 20-character bound.
+        (True, "other-uuid", ["b" * 20]),
+        (True, "unmatched", ["b" * 20]),
+    ],
+)
+async def test_probe_candidates_device_id_bound(
+    hass: HomeAssistant,
+    allow: bool,
+    advertised_uuid: str,
+    expected: list[str],
+) -> None:
+    """A 22-character cloud ID is allowed only for an opted-in UUID match."""
+    devices = [
+        make_device(id="a" * 22, uuid="ble-uuid", product_id="pid", local_key="123456"),
+        make_device(
+            id="b" * 20, uuid="other-uuid", product_id="pid", local_key="123456"
+        ),
+    ]
+    manager = _real_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        advertised_uuid, "pid", allow_advertised_uuid=allow
+    )
+
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == expected
+
+
+async def test_ambiguous_uuid_reaches_probe_and_stores_verified_candidate(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Setup probes both same-UUID records and persists only the verified one."""
+    shared_key = "0123456789abcdef"
+    devices = [
+        make_device(
+            id=device_id,
+            uuid="1234567890abcdef" if index < 2 else "other-uuid",
+            product_id="pid",
+            local_key=shared_key,
+        )
+        for index, device_id in enumerate(("a" * 22, "verified-id", "unrelated-id"))
+    ]
+    manager = _real_manager(hass, devices)
+    flow, discovery = _flow(hass, [])
+    flow._manager = manager  # pylint: disable=protected-access
+    probed: list[str] = []
+
+    async def probe(
+        _device: Any,
+        _advertisement: Any,
+        credentials: Any,
+        uuid: str,
+        _expected: frozenset[int],
+    ) -> ProbeOutcome:
+        """Accept only the record that passes the authenticated read."""
+        probed.append(credentials.device_id)
+        assert uuid == "1234567890abcdef"
+        return (
+            ProbeOutcome.MATCHED
+            if credentials.device_id == "verified-id"
+            else ProbeOutcome.REJECTED
+        )
+
+    with (
+        patch.object(flow, "_async_scan_device", return_value=discovery),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_setup_registry",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.get_mapped_dp_ids",
+            return_value=frozenset({1}),
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            side_effect=probe,
+        ),
+        caplog.at_level(logging.WARNING),
+    ):
+        progress = await flow.async_step_device({"address": discovery.address})
+        assert progress["type"] == FlowResultType.SHOW_PROGRESS
+        assert flow._probe_task is not None  # pylint: disable=protected-access
+        await flow._probe_task  # pylint: disable=protected-access
+        result = await flow.async_step_probe_finish()
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_DEVICE_ID] == "verified-id"
+    assert probed == ["a" * 22, "verified-id"]
+    assert "Multiple Tuya cloud devices match UUID 1234567890abcdef" in caplog.text
+    assert shared_key not in caplog.text
 
 
 class _Opaque:

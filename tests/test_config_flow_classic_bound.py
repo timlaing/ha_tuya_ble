@@ -72,7 +72,11 @@ class RecordingManager(FakeManager):
         self.candidates = self.candidates + self.added_after_login
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         self.candidate_calls.append((advertised_uuid, product_id))
         return len(self.candidates), iter(self.candidates)
