@@ -731,7 +731,7 @@ async def test_probe_candidates_device_id_bound(
 async def test_ambiguous_uuid_reaches_probe_and_stores_verified_candidate(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Setup probes both same-UUID records and persists only the verified one."""
+    """Setup probes the candidates and persists only the verified one."""
     shared_key = "0123456789abcdef"
     devices = [
         make_device(
@@ -788,7 +788,7 @@ async def test_ambiguous_uuid_reaches_probe_and_stores_verified_candidate(
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_DEVICE_ID] == "verified-id"
-    assert probed == ["a" * 22, "verified-id"]
+    assert probed == ["a" * 22, "verified-id", "unrelated-id", "unrelated-id"]
     assert "Multiple Tuya cloud devices match UUID 1234567890abcdef" in caplog.text
     assert shared_key not in caplog.text
 
