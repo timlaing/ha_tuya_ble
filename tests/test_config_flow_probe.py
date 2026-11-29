@@ -334,6 +334,65 @@ async def test_candidate_cap_and_exact_match(
     probe.assert_not_awaited()
 
 
+async def test_exact_uuid_unclaimed_device_creates_entry_directly(
+    hass: HomeAssistant,
+) -> None:
+    """An exact cloud match still creates an entry without BLE verification."""
+    credentials = make_credentials(
+        uuid="1234567890abcdef", device_id="free-device", product_id="prod"
+    )
+    flow, discovery = _flow(hass, [])
+    manager = cast(CandidateManager, flow._manager)
+    manager.credentials = credentials
+    with patch.object(
+        flow, "_async_probe_fallback", new_callable=AsyncMock
+    ) as fallback:
+        result, error = await _setup(flow, discovery)
+    assert error is None
+    assert result is not None
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    entry_data = cast(dict[str, Any], result["data"])
+    assert entry_data[CONF_DEVICE_ID] == credentials.device_id
+    fallback.assert_not_awaited()
+
+
+async def test_exact_uuid_claimed_device_requires_authenticated_probe(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A cloud ID owned by another entry cannot silently create a second entry."""
+    credentials = make_credentials(
+        uuid="1234567890abcdef", device_id="claimed-device", product_id="prod"
+    )
+    existing = MockConfigEntry(
+        domain=DOMAIN, data={CONF_DEVICE_ID: credentials.device_id}
+    )
+    existing.add_to_hass(hass)
+    flow, discovery = _flow(hass, [credentials])
+    manager = cast(CandidateManager, flow._manager)
+    manager.credentials = credentials
+    with (
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.MATCHED,
+        ) as probe,
+        caplog.at_level(logging.DEBUG),
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_verification_expired"
+    probe.assert_awaited_once()
+    assert probe.await_args is not None
+    assert probe.await_args.args[2] is credentials
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].entry_id == existing.entry_id
+    assert discovery.address in caplog.text
+    assert "cloud device ID already configured" in caplog.text
+    assert credentials.device_id not in caplog.text
+    assert credentials.local_key not in caplog.text
+
+
 async def test_first_candidate_rejected_then_second_matches(
     hass: HomeAssistant,
 ) -> None:

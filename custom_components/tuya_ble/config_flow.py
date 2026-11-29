@@ -232,6 +232,13 @@ class TuyaBLEConfigFlow(
         if self._flow_removed:
             raise AbortFlow("unknown")
 
+    def _device_id_configured(self, device_id: str) -> bool:
+        """Return whether an existing entry already claims a cloud device ID."""
+        return any(
+            entry.data.get(CONF_DEVICE_ID) == device_id
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
+
     async def _async_setup_address_locked(
         self, address: str
     ) -> tuple[ConfigFlowResult | None, str | None]:
@@ -256,6 +263,15 @@ class TuyaBLEConfigFlow(
             credentials, refresh_failed = await self._async_lookup_credentials(
                 self._manager, address, advertisement.uuid
             )
+            if credentials is not None and self._device_id_configured(
+                credentials.device_id
+            ):
+                _LOGGER.debug(
+                    "%s: cloud device ID already configured, "
+                    "verifying ownership over BLE",
+                    address,
+                )
+                credentials = None
         else:
             _LOGGER.debug(
                 "%s: bound classic identity not decoded, probing cloud candidates, %s",
