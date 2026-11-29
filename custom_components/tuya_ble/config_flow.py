@@ -239,6 +239,26 @@ class TuyaBLEConfigFlow(
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         )
 
+    async def _async_exact_uuid_credentials(
+        self,
+        manager: HASSTuyaBLEDeviceManager,
+        address: str,
+        uuid: str,
+    ) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
+        """Resolve an exact UUID unless another entry owns its cloud device ID."""
+        credentials, refresh_failed = await self._async_lookup_credentials(
+            manager, address, uuid
+        )
+        if credentials is not None and self._device_id_configured(
+            credentials.device_id
+        ):
+            _LOGGER.debug(
+                "%s: cloud device ID already configured, verifying ownership over BLE",
+                address,
+            )
+            return None, refresh_failed
+        return credentials, refresh_failed
+
     async def _async_setup_address_locked(
         self, address: str
     ) -> tuple[ConfigFlowResult | None, str | None]:
@@ -260,18 +280,9 @@ class TuyaBLEConfigFlow(
             return None, error
 
         if advertisement.uuid:
-            credentials, refresh_failed = await self._async_lookup_credentials(
+            credentials, refresh_failed = await self._async_exact_uuid_credentials(
                 self._manager, address, advertisement.uuid
             )
-            if credentials is not None and self._device_id_configured(
-                credentials.device_id
-            ):
-                _LOGGER.debug(
-                    "%s: cloud device ID already configured, "
-                    "verifying ownership over BLE",
-                    address,
-                )
-                credentials = None
         else:
             _LOGGER.debug(
                 "%s: bound classic identity not decoded, probing cloud candidates, %s",
