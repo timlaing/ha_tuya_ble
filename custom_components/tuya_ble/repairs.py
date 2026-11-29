@@ -93,7 +93,9 @@ class CloudDriftRepairFlow(RepairsFlow):
         return self.async_show_form(step_id="remove", data_schema=probatio.Schema({}))
 
 
-async def async_create_fix_flow(
+# HA's repairs platform awaits this factory, so it must stay async even though
+# building the flow needs no I/O (S7503 does not apply to this API contract).
+async def async_create_fix_flow(  # nosonar
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Build the repair flow from the issue's entry IDs and field names only."""
