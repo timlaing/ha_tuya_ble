@@ -116,14 +116,19 @@ install_unlock_check_redaction()
 
 
 def _is_probe_candidate(
-    device: CustomerDevice, advertised_uuid: str, configured: set[str | None]
+    device: CustomerDevice,
+    advertised_uuid: str,
+    configured: set[str | None],
+    allow_advertised_uuid: bool = False,
 ) -> bool:
     """Allow only complete, unclaimed BLE cloud records with frame-safe IDs.
 
     A product/name resemblance is never proof: filtering only bounds the set
-    that the encrypted read-only authentication probe may attempt.
+    that the encrypted read-only authentication probe may attempt. Records
+    carrying the advertised UUID are eligible only for the authenticated
+    fallback, when an ambiguous exact lookup deliberately returned no match.
     """
-    if getattr(device, "uuid", None) == advertised_uuid:
+    if not allow_advertised_uuid and (getattr(device, "uuid", None) == advertised_uuid):
         return False
     if getattr(device, "id", None) in configured:
         return False
@@ -234,22 +239,27 @@ class HASSTuyaBLEDeviceManager:
         await self._hass.async_add_executor_job(self._manager.update_device_cache)
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         """Count eligible records and lazily build credentials in sorted order.
 
-        Records of ``product_id`` come first, then the other eligible records,
-        each group ordered by device ID. The caller checks the returned count
-        against its safety cap before consuming the iterator and builds no
-        probe credentials when the count exceeds it. The count can be smaller
-        than the iterator, so the caller also stops after the cap's probes.
+        With ``allow_advertised_uuid``, records carrying the advertised UUID
+        come first (an ambiguous exact lookup found no single identity), then
+        records of ``product_id``, then the other eligible records; each group
+        is ordered by device ID. Those first records alone are counted, so an
+        ambiguous set cannot be hidden by unrelated records. Without a decoded
+        identity (empty ``advertised_uuid``), a readable product ID is the only
+        hint and bounds the count the same way; it never excludes a record. A
+        hint matching no eligible record is ignored and every record is counted.
 
-        Without a decoded identity (empty ``advertised_uuid``) a readable
-        product ID is the only hint. It is unverified (bound bytes can be
-        printable), so it never excludes a record: when eligible records have
-        that product only they are counted against the cap, and the others are
-        fallbacks probed within the cap's remaining slots. A hint that matches
-        no eligible record is ignored and every record is counted.
+        The caller checks the count against its safety cap before consuming the
+        iterator and builds no probe credentials when it exceeds the cap. The
+        count can be smaller than the iterator, so the caller also stops after
+        the cap's probes and can try the remaining groups in order.
         """
         if self._manager is None:
             await self.initialize()
@@ -263,12 +273,22 @@ class HASSTuyaBLEDeviceManager:
             (
                 device
                 for device in self._manager.device_map.values()
-                if _is_probe_candidate(device, advertised_uuid, configured)
+                if _is_probe_candidate(
+                    device, advertised_uuid, configured, allow_advertised_uuid
+                )
             ),
-            key=lambda device: (device.product_id != product_id, device.id),
+            key=lambda device: (
+                device.uuid != advertised_uuid,
+                device.product_id != product_id,
+                device.id,
+            ),
         )
         count = len(candidates)
-        if not advertised_uuid and product_id is not None:
+        if allow_advertised_uuid and advertised_uuid:
+            same_uuid = sum(device.uuid == advertised_uuid for device in candidates)
+            if same_uuid:
+                count = same_uuid
+        elif not advertised_uuid and product_id is not None:
             matching = sum(device.product_id == product_id for device in candidates)
             count = matching or count
         return count, _iter_probe_credentials(candidates)

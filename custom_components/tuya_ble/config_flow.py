@@ -564,7 +564,9 @@ class TuyaBLEConfigFlow(
         lock, claims = _probe_state(self.hass)
         async with lock:
             count, candidates = await manager.get_probe_candidates(
-                advertisement.uuid, advertisement.product_id
+                advertisement.uuid,
+                advertisement.product_id,
+                allow_advertised_uuid=True,
             )
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():

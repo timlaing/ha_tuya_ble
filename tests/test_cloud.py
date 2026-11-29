@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.tuya_ble.cloud import (
     _REDACTED_UNLOCK_CHECK,
@@ -28,6 +29,7 @@ from custom_components.tuya_ble.cloud import (
     filter_cloud_info,
     install_unlock_check_redaction,
 )
+from custom_components.tuya_ble.const import CONF_DEVICE_ID, DOMAIN
 from tests.test_lock_handlers import MEMBER1_CHECK
 
 
@@ -205,6 +207,15 @@ def _manager(response: Any = None, devices: Any = None) -> Any:
     mgr._manager = fake  # pylint: disable=protected-access
     mgr._hass = hass  # type: ignore[assignment]  # pylint: disable=protected-access
     return mgr
+
+
+def _probe_manager(hass: HomeAssistant, devices: list[Any]) -> HASSTuyaBLEDeviceManager:
+    """Build a cloud manager with a fake SDK cache for candidate selection."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(  # pylint: disable=protected-access
+        Any, SimpleNamespace(device_map={device.id: device for device in devices})
+    )
+    return manager
 
 
 async def test_no_match_returns_none() -> None:
@@ -552,6 +563,96 @@ async def test_get_cloud_device_by_uuid_ambiguous_ids_returns_none(
     assert "Several cloud records share Tuya UUID uuid" in caplog.text
     for secret in ("secret-key-one", "secret-key-two", "secret-one", "secret-two"):
         assert secret not in caplog.text
+
+
+async def test_probe_candidates_includes_duplicate_advertised_uuid(
+    hass: HomeAssistant,
+) -> None:
+    """Distinct cloud IDs sharing the advertised UUID are only opt-in candidates."""
+    devices = [
+        make_device(
+            id="b-new",
+            uuid="advertised-uuid",
+            product_id="unrelated",
+            local_key="123456",
+        ),
+        make_device(
+            id="a-old",
+            uuid="advertised-uuid",
+            product_id="unrelated",
+            local_key="123456",
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "advertised-uuid", "unrelated", allow_advertised_uuid=True
+    )
+    assert count == 2
+    assert [credentials.device_id for credentials in candidates] == ["a-old", "b-new"]
+
+    count, candidates = await manager.get_probe_candidates(
+        "advertised-uuid", "unrelated"
+    )
+    assert count == 0
+    assert not list(candidates)
+
+
+async def test_probe_candidates_same_uuid_precedes_product_matches(
+    hass: HomeAssistant,
+) -> None:
+    """Same-UUID records are first; only those records count against the cap."""
+    devices = [
+        make_device(
+            id="z-same",
+            uuid="advertised-uuid",
+            product_id="unrelated",
+            local_key="123456",
+        ),
+        make_device(id="b-product", uuid="b", product_id="target", local_key="123456"),
+        make_device(id="c-other", uuid="c", product_id="other", local_key="123456"),
+        make_device(id="a-product", uuid="a", product_id="target", local_key="123456"),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "advertised-uuid", "target", allow_advertised_uuid=True
+    )
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == [
+        "z-same",
+        "a-product",
+        "b-product",
+        "c-other",
+    ]
+
+
+async def test_probe_candidates_advertised_uuid_keeps_eligibility_filters(
+    hass: HomeAssistant,
+) -> None:
+    """The opt-in does not unclaim configured IDs or accept bad credentials."""
+    MockConfigEntry(domain=DOMAIN, data={CONF_DEVICE_ID: "a-claimed"}).add_to_hass(hass)
+    devices = [
+        make_device(id="a-claimed", uuid="advertised-uuid", local_key="123456"),
+        make_device(id="b-valid", uuid="advertised-uuid", local_key="123456"),
+        make_device(id="c-short", uuid="advertised-uuid", local_key="short"),
+        make_device(id="d-no-uuid", uuid=None, local_key="123456"),
+        make_device(
+            id="e-no-product", uuid="advertised-uuid", product_id="", local_key="123456"
+        ),
+        make_device(
+            id="f-overlong-device-id" * 2,
+            uuid="advertised-uuid",
+            local_key="123456",
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    count, candidates = await manager.get_probe_candidates(
+        "advertised-uuid", None, allow_advertised_uuid=True
+    )
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == ["b-valid"]
 
 
 async def test_get_cloud_device_by_uuid_force_update_refreshes_cache() -> None:

@@ -105,7 +105,11 @@ class FakeManager:
         self.refreshes += 1
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         """An unmatched test account has no fallback candidates by default."""
         return 0, iter(())

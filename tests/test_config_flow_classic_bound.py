@@ -63,6 +63,7 @@ class RecordingManager(FakeManager):
         self.added_after_login = added_after_login or []
         self.refresh_error = refresh_error
         self.candidate_calls: list[tuple[str, str | None]] = []
+        self.allow_advertised_uuid_calls: list[bool] = []
 
     async def async_refresh(self) -> None:
         """Load devices added to the account after login, or fail."""
@@ -72,9 +73,14 @@ class RecordingManager(FakeManager):
         self.candidates = self.candidates + self.added_after_login
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         self.candidate_calls.append((advertised_uuid, product_id))
+        self.allow_advertised_uuid_calls.append(allow_advertised_uuid)
         return len(self.candidates), iter(self.candidates)
 
 
@@ -129,6 +135,7 @@ async def test_undecoded_bound_classic_is_matched_by_probe(
     assert not manager.calls
     assert manager.refreshes == 1
     assert manager.candidate_calls == [("", "bs3ubslo")]
+    assert manager.allow_advertised_uuid_calls == [True]
     # The empty advertised UUID is never tried as a pairing identity.
     assert [call.args[3] for call in probe.await_args_list] == ["cloud-uuid"]
     assert result["data"][CONF_UUID] == "cloud-uuid"
