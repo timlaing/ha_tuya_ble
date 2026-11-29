@@ -271,12 +271,16 @@ def _home_assistant_section(
     return home_assistant
 
 
-async def _async_diagnostics(
+def _diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry,
     device: dr.DeviceEntry | None = None,
 ) -> dict[str, Any]:
-    """Build the diagnostics payload for an entry, or for one of its devices."""
+    """Build the diagnostics payload for an entry, or for one of its devices.
+
+    This is a pure read of stored state, so it stays synchronous; the Home
+    Assistant hooks below remain async to match the diagnostics platform API.
+    """
     data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     tuya_device: TuyaBLEDevice | None = getattr(data, "device", None)
 
@@ -354,11 +358,11 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    return await _async_diagnostics(hass, entry)
+    return _diagnostics(hass, entry)
 
 
 async def async_get_device_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device entry."""
-    return await _async_diagnostics(hass, entry, device)
+    return _diagnostics(hass, entry, device)
