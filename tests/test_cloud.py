@@ -565,16 +565,16 @@ async def test_get_cloud_device_by_uuid_ambiguous_ids_returns_none(
         assert secret not in caplog.text
 
 
-async def test_probe_candidates_includes_duplicate_advertised_uuid(
+async def test_probe_candidates_includes_distinct_advertised_uuid_records(
     hass: HomeAssistant,
 ) -> None:
-    """Distinct cloud IDs sharing the advertised UUID are only opt-in candidates."""
+    """Distinct credentials sharing the advertised UUID are opt-in candidates."""
     devices = [
         make_device(
             id="b-new",
             uuid="advertised-uuid",
             product_id="unrelated",
-            local_key="123456",
+            local_key="abcdef",
         ),
         make_device(
             id="a-old",
@@ -596,6 +596,105 @@ async def test_probe_candidates_includes_duplicate_advertised_uuid(
     )
     assert count == 0
     assert not list(candidates)
+
+
+async def test_probe_candidates_refuses_indistinguishable_same_uuid(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Records sharing UUID and local key cannot be told apart by a probe."""
+    devices = [
+        make_device(
+            id="b-new",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+        make_device(
+            id="a-old",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+        make_device(
+            id="c-other", uuid="other-uuid", product_id="target", local_key="123456"
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tuya_ble.cloud"):
+        count, candidates = await manager.get_probe_candidates(
+            "advertised-uuid", "target", allow_advertised_uuid=True
+        )
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == ["c-other"]
+    assert (
+        "Skipping 2 indistinguishable cloud records for Tuya UUID advertised-uuid"
+        in caplog.text
+    )
+    assert "private-shared-key" not in caplog.text
+
+
+async def test_probe_candidates_keeps_same_uuid_records_with_distinct_keys(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Different local keys let the probe tell duplicate UUID records apart."""
+    devices = [
+        make_device(
+            id="b-new",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="abcdef",
+        ),
+        make_device(
+            id="a-old",
+            uuid="advertised-uuid",
+            product_id="other",
+            local_key="123456",
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tuya_ble.cloud"):
+        count, candidates = await manager.get_probe_candidates(
+            "advertised-uuid", "target", allow_advertised_uuid=True
+        )
+    assert count == 2
+    # The product hint still orders records within the same-UUID group.
+    assert [credentials.device_id for credentials in candidates] == ["b-new", "a-old"]
+    assert "indistinguishable" not in caplog.text
+
+
+async def test_probe_candidates_long_cloud_ids_need_opt_in(
+    hass: HomeAssistant,
+) -> None:
+    """The authenticated fallback admits exact-path ID lengths; hints keep 20."""
+    same = make_device(
+        id="d" * 22,
+        uuid="advertised-uuid",
+        product_id="target",
+        local_key="123456",
+    )
+    other = make_device(
+        id="e" * 22, uuid="other-uuid", product_id="target", local_key="123456"
+    )
+    manager = _probe_manager(hass, [other, same])
+
+    count, candidates = await manager.get_probe_candidates(
+        "advertised-uuid", "target", allow_advertised_uuid=True
+    )
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == [same.id, other.id]
+
+    count, candidates = await manager.get_probe_candidates("advertised-uuid", "target")
+    assert count == 0
+    assert not list(candidates)
+
+    hint_manager = _probe_manager(hass, [other])
+    count, candidates = await hint_manager.get_probe_candidates(
+        "advertised-uuid", "target", allow_advertised_uuid=True
+    )
+    assert count == 1
+    assert [credentials.device_id for credentials in candidates] == [other.id]
 
 
 async def test_probe_candidates_same_uuid_precedes_product_matches(

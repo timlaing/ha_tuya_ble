@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
-- **Cloud identity ambiguity (#211)**: reject UUID lookups that match multiple distinct cloud device IDs, and require Bluetooth verification before storing credentials for a cloud ID another entry already claims. Diagnostics now report whether a setup was accepted without Bluetooth verification and whether the refreshed cloud record has a different device ID.
+- **Cloud identity ambiguity (#211)**: reject UUID lookups that match multiple distinct cloud device IDs, and require Bluetooth verification before storing credentials for a cloud ID another entry already claims. The authenticated fallback probes same-UUID records with distinct local keys and accepts cloud IDs up to 22 characters there, but discards records sharing both UUID and local key because the probe cannot tell their cloud IDs apart; if no record verifies over Bluetooth, setup reports `device_not_registered`. Diagnostics now report whether a setup was accepted without Bluetooth verification and whether the refreshed cloud record has a different device ID.
 
 ## [2.10.0] - 2026-11-22
 

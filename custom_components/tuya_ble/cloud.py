@@ -138,9 +138,38 @@ def _is_probe_candidate(
         for field in fields
     ):
         return False
+    # The exact-UUID path accepts longer cloud IDs, and the authenticated
+    # fallback stands in for it; product-hint probing keeps the tighter bound.
+    max_id_length = 22 if allow_advertised_uuid else 20
     return (
-        len(device.local_key) >= 6 and len(device.uuid) <= 16 and len(device.id) <= 20
+        len(device.local_key) >= 6
+        and len(device.uuid) <= 16
+        and len(device.id) <= max_id_length
     )
+
+
+def _ambiguous_same_uuid_keys(
+    devices: list[CustomerDevice], advertised_uuid: str
+) -> set[str]:
+    """Return local keys that identify several cloud IDs for this UUID.
+
+    The probe proves possession of the UUID/local key pair, not of a particular
+    cloud device ID, so records sharing both cannot be told apart. The warning
+    carries only the discarded record count and the advertised UUID; local keys
+    are never logged.
+    """
+    ids_by_key: dict[str, set[str]] = {}
+    for device in devices:
+        ids_by_key.setdefault(device.local_key, set()).add(device.id)
+    ambiguous = {key for key, ids in ids_by_key.items() if len(ids) > 1}
+    if ambiguous:
+        dropped = sum(device.local_key in ambiguous for device in devices)
+        _LOGGER.warning(
+            "Skipping %d indistinguishable cloud records for Tuya UUID %s",
+            dropped,
+            advertised_uuid,
+        )
+    return ambiguous
 
 
 class TokenRefreshListener(SharingTokenListener):  # type: ignore[misc]
@@ -250,11 +279,14 @@ class HASSTuyaBLEDeviceManager:
         With ``allow_advertised_uuid``, records carrying the advertised UUID
         come first (an ambiguous exact lookup found no single identity), then
         records of ``product_id``, then the other eligible records; each group
-        is ordered by device ID. Those first records alone are counted, so an
-        ambiguous set cannot be hidden by unrelated records. Without a decoded
-        identity (empty ``advertised_uuid``), a readable product ID is the only
-        hint and bounds the count the same way; it never excludes a record. A
-        hint matching no eligible record is ignored and every record is counted.
+        is ordered by device ID. Same-UUID records that share a local key but
+        name different cloud IDs are all discarded: the probe cannot tell them
+        apart. The remaining same-UUID records alone are counted, so unrelated
+        records cannot hide an ambiguous set. When none remain, the usual count
+        applies. Without a decoded identity (empty ``advertised_uuid``), a
+        readable product ID is the only hint and bounds the count the same way;
+        it never excludes a record. A hint matching no eligible record is
+        ignored and every record is counted.
 
         The caller checks the count against its safety cap before consuming the
         iterator and builds no probe credentials when it exceeds the cap. The
@@ -283,11 +315,24 @@ class HASSTuyaBLEDeviceManager:
                 device.id,
             ),
         )
-        count = len(candidates)
         if allow_advertised_uuid and advertised_uuid:
+            ambiguous_keys = _ambiguous_same_uuid_keys(
+                [device for device in candidates if device.uuid == advertised_uuid],
+                advertised_uuid,
+            )
+            if ambiguous_keys:
+                candidates = [
+                    device
+                    for device in candidates
+                    if device.uuid != advertised_uuid
+                    or device.local_key not in ambiguous_keys
+                ]
             same_uuid = sum(device.uuid == advertised_uuid for device in candidates)
-            if same_uuid:
-                count = same_uuid
+        else:
+            same_uuid = 0
+        count = len(candidates)
+        if same_uuid:
+            count = same_uuid
         elif not advertised_uuid and product_id is not None:
             matching = sum(device.product_id == product_id for device in candidates)
             count = matching or count
