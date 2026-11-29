@@ -150,15 +150,24 @@ def _is_probe_candidate(
     )
 
 
+def _has_cloud_identity(device: CustomerDevice) -> bool:
+    """Return whether a cloud record carries a local key and a cloud ID."""
+    return all(
+        isinstance(getattr(device, field, None), str) and getattr(device, field)
+        for field in ("local_key", "id")
+    )
+
+
 def _ambiguous_same_uuid_keys(
     devices: list[CustomerDevice], advertised_uuid: str
 ) -> set[str]:
     """Return local keys that identify several cloud IDs for this UUID.
 
+    Records with the same key and ID are one identity, not an ambiguous pair.
     The probe proves possession of the UUID/local key pair, not of a particular
-    cloud device ID, so records sharing both cannot be told apart. The warning
-    carries only the discarded record count and the advertised UUID; local keys
-    are never logged.
+    cloud device ID, so records sharing the key across IDs cannot be told apart.
+    The warning carries only the discarded record count and the advertised UUID;
+    local keys are never logged.
     """
     ids_by_key: dict[str, set[str]] = {}
     for device in devices:
@@ -281,12 +290,14 @@ class HASSTuyaBLEDeviceManager:
         With ``allow_advertised_uuid``, records carrying the advertised UUID
         come first (an ambiguous exact lookup found no single identity), then
         records of ``product_id``, then the other eligible records; each group
-        is ordered by device ID. Same-UUID records that share a local key but
-        name different cloud IDs are all discarded, even when one is already
-        configured: the probe cannot tell them apart. The remaining same-UUID
-        records alone are counted, so unrelated records cannot hide an ambiguous
-        set. When none remain, the usual count
-        applies. Without a decoded identity (empty ``advertised_uuid``), a
+        is ordered by device ID. Same-UUID records with a key and ID are checked
+        for ambiguity before any eligibility filter: a local key shared across
+        different cloud IDs excludes all of those records, even when one is
+        configured or otherwise ineligible, because the probe cannot tell them
+        apart. Records with the same key and ID remain one usable identity. The
+        remaining same-UUID records alone are counted, so unrelated records
+        cannot hide an ambiguous set. When none remain, the usual count applies.
+        Without a decoded identity (empty ``advertised_uuid``), a
         readable product ID is the only hint and bounds the count the same way;
         it never excludes a record. A hint matching no eligible record is
         ignored and every record is counted.
@@ -319,14 +330,15 @@ class HASSTuyaBLEDeviceManager:
             ),
         )
         if allow_advertised_uuid and advertised_uuid:
-            # Include configured records: a duplicate that is already claimed
-            # must still make its indistinguishable twin ineligible for probing.
+            # Check all same-UUID records with a key and ID before the configured
+            # and probe filters: an ineligible or claimed twin still makes its
+            # indistinguishable counterpart unsafe to probe.
             ambiguous_keys = _ambiguous_same_uuid_keys(
                 [
                     device
                     for device in self._manager.device_map.values()
-                    if device.uuid == advertised_uuid
-                    and _is_probe_candidate(device, advertised_uuid, set(), True)
+                    if getattr(device, "uuid", None) == advertised_uuid
+                    and _has_cloud_identity(device)
                 ],
                 advertised_uuid,
             )

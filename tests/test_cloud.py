@@ -670,6 +670,64 @@ async def test_probe_candidates_configured_duplicate_stays_indistinguishable(
     assert "private-shared-key" not in caplog.text
 
 
+async def test_probe_candidates_ineligible_twin_blocks_eligible_record(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An ineligible same-UUID twin still makes the shared key ambiguous."""
+    devices = [
+        make_device(
+            id="b-valid",
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+        make_device(
+            id="a" * 25,
+            uuid="advertised-uuid",
+            product_id="target",
+            local_key="private-shared-key",
+        ),
+    ]
+    manager = _probe_manager(hass, devices)
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tuya_ble.cloud"):
+        count, candidates = await manager.get_probe_candidates(
+            "advertised-uuid", "target", allow_advertised_uuid=True
+        )
+    assert count == 0
+    assert not list(candidates)
+    assert (
+        "Skipping 2 indistinguishable cloud records for Tuya UUID advertised-uuid"
+        in caplog.text
+    )
+    assert "private-shared-key" not in caplog.text
+
+
+async def test_probe_candidates_same_key_and_id_is_one_identity(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Duplicate rows for one cloud ID are not an ambiguous pair."""
+    first = make_device(id="same-id", uuid="advertised-uuid", local_key="123456")
+    second = make_device(
+        id="same-id", uuid="advertised-uuid", product_id="other", local_key="123456"
+    )
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(  # pylint: disable=protected-access
+        Any, SimpleNamespace(device_map={"first": first, "second": second})
+    )
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tuya_ble.cloud"):
+        count, candidates = await manager.get_probe_candidates(
+            "advertised-uuid", "target", allow_advertised_uuid=True
+        )
+    assert count == 2
+    assert [credentials.device_id for credentials in candidates] == [
+        "same-id",
+        "same-id",
+    ]
+    assert "indistinguishable" not in caplog.text
+
+
 async def test_probe_candidates_keeps_same_uuid_records_with_distinct_keys(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -774,12 +832,12 @@ async def test_probe_candidates_advertised_uuid_keeps_eligibility_filters(
         make_device(id="c-short", uuid="advertised-uuid", local_key="short"),
         make_device(id="d-no-uuid", uuid=None, local_key="123456"),
         make_device(
-            id="e-no-product", uuid="advertised-uuid", product_id="", local_key="123456"
+            id="e-no-product", uuid="advertised-uuid", product_id="", local_key="654321"
         ),
         make_device(
             id="f-overlong-device-id" * 2,
             uuid="advertised-uuid",
-            local_key="123456",
+            local_key="abcabc",
         ),
     ]
     manager = _probe_manager(hass, devices)
