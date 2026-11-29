@@ -96,6 +96,13 @@ If the check fails, setup tells you and lets you add the device anyway. It may
 then show as unavailable, but its diagnostics download helps add support.
 See [Tuya BLE protocol v4 details](docs/PROTOCOL_4.md).
 
+After a Tuya cloud login that refreshes the device list (QR login or
+re-authentication, including an app login reached from Reconfigure), Home Assistant
+compares it with the devices already configured. If a device ID, key or data-point
+schema no longer matches, a repair appears offering a refresh. Choosing a device opens
+**Reconfigure**; a changed cloud device ID requires removing and adding the device
+again. Keys are never changed automatically, and the repair never includes them.
+
 ### Connection settings
 
 By default Home Assistant keeps each device's Bluetooth connection open and reconnects

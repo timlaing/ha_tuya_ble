@@ -11,6 +11,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
 import probatio
 
+from .cloud_drift import async_check_cloud_drift
 from .config_flow_state import _consume_probe_result
 from .config_flow_unverified import UnverifiedSetup
 from .const import (
@@ -333,6 +334,9 @@ class _MobileLoginMixin:
             self._store_mobile_diagnostics()
             self._mobile_error = "reconfigure_keys_changed"
             return await self.async_step_mobile_result()
+        if flow._manager is not None:  # pylint: disable=protected-access
+            # A QR-linked app login has a refreshed cloud list to compare.
+            await async_check_cloud_drift(flow.hass, flow._manager)  # pylint: disable=protected-access
         discovery, advertisement, _, _ = pending
         self._mobile_staged_credentials = result.credentials
         self._mobile_attempted = True
