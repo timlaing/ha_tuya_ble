@@ -89,6 +89,7 @@ class _UnverifiedSetupMixin:
             advertisement: TuyaBLEAdvertisementInfo,
             credentials: TuyaBLEDeviceCredentials,
             pairing_uuid: str | None,
+            unverified: bool = False,
         ) -> ConfigFlowResult:
             """Provided by the config flow."""
 
@@ -114,7 +115,8 @@ class _UnverifiedSetupMixin:
         An unverified entry has no saved connection profile, so runtime uses the
         default handshake. It exists so diagnostics can be collected from
         firmware this integration cannot yet verify; cancelling the flow adds
-        nothing.
+        nothing. The recorded flag is acceptance history: it stays set if a
+        later reconfigure stores a verified profile.
         """
         pending = self._unverified_setup
         if pending is None:
@@ -135,9 +137,14 @@ class _UnverifiedSetupMixin:
                 "%s: adding device without a verified Bluetooth connection",
                 discovery.address,
             )
+            # Keep the cloud credentials, including sec_key: runtime still
+            # attempts the link with them, and diagnostics rely on their
+            # presence to explain a failed handshake. Only the profile is
+            # dropped so the default handshake is used.
             return self._create_device_entry(
                 discovery,
                 advertisement,
                 replace(credentials, connection_profile=None),
                 None,
+                unverified=True,
             )
