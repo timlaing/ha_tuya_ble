@@ -21,7 +21,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tuya_ble.cloud import HASSTuyaBLEDeviceManager
-from custom_components.tuya_ble.config_flow import TuyaBLEConfigFlow
+from custom_components.tuya_ble.config_flow import (
+    PROBE_MAX_CANDIDATES,
+    TuyaBLEConfigFlow,
+)
 from custom_components.tuya_ble.config_flow_state import probe_state as _probe_state
 from custom_components.tuya_ble.const import (
     CONF_ADVERTISED_UUID,
@@ -326,12 +329,12 @@ async def test_unmapped_candidate_skips_ble_authentication(hass: HomeAssistant) 
 async def test_candidate_cap_and_exact_match(
     hass: HomeAssistant, refresh_failed: bool
 ) -> None:
-    """An exact match never probes, and the candidate limit prevents I/O."""
+    """Only the capped candidates are probed; an exact match probes none."""
     flow, discovery = _flow(
         hass,
         [
             make_credentials(uuid=f"other-{i}", device_id=f"device-{i}")
-            for i in range(5)
+            for i in range(PROBE_MAX_CANDIDATES + 1)
         ],
     )
     manager = flow._manager
@@ -340,6 +343,7 @@ async def test_candidate_cap_and_exact_match(
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
             new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
         ) as probe,
         patch.object(
             manager,
@@ -351,13 +355,19 @@ async def test_candidate_cap_and_exact_match(
     ):
         result, error = await _setup(flow, discovery)
     assert result is None
-    assert error == "too_many_candidates"
-    probe.assert_not_awaited()
+    assert error == (
+        "cloud_refresh_failed" if refresh_failed else "device_not_registered"
+    )
+    assert probe.await_count == 2 * PROBE_MAX_CANDIDATES
+    assert list(
+        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
+    ) == [f"device-{i}" for i in range(PROBE_MAX_CANDIDATES)]
 
     flow._manager = cast(Any, FakeManager(make_credentials()))
     with patch(
         "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
         new_callable=AsyncMock,
+        return_value=ProbeOutcome.REJECTED,
     ) as probe:
         result, error = await _setup(flow, discovery)
     assert error is None
@@ -547,7 +557,73 @@ async def test_claimed_exact_rejection_still_probes_fallback_candidate(
     assert probed_ids == [claimed.device_id, fallback.device_id]
 
 
-async def test_first_candidate_rejected_then_second_matches(
+async def test_candidate_cap_reports_probe_progress(hass: HomeAssistant) -> None:
+    """Extra candidates do not abort, and each probe publishes an X/Y update."""
+    flow, discovery = _flow(
+        hass,
+        [
+            make_credentials(uuid=f"cloud-{i}", device_id=f"device-{i}")
+            for i in range(PROBE_MAX_CANDIDATES + 2)
+        ],
+    )
+    fractions: list[float] = []
+    placeholders: list[dict[str, str]] = []
+
+    def record_refresh() -> None:
+        assert flow._probe_progress_placeholders is not None
+        placeholders.append(dict(flow._probe_progress_placeholders))
+
+    with (
+        patch.object(
+            flow, "async_update_progress", side_effect=fractions.append
+        ) as update,
+        patch.object(
+            flow, "async_notify_flow_changed", side_effect=record_refresh
+        ) as notify,
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
+        ) as probe,
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_not_registered"
+    assert list(
+        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
+    ) == [f"device-{i}" for i in range(PROBE_MAX_CANDIDATES)]
+    assert update.call_count == PROBE_MAX_CANDIDATES
+    assert notify.call_count == PROBE_MAX_CANDIDATES
+    assert fractions == [
+        (index + 1) / PROBE_MAX_CANDIDATES for index in range(PROBE_MAX_CANDIDATES)
+    ]
+    assert placeholders == [
+        {"done": str(index + 1), "total": str(PROBE_MAX_CANDIDATES)}
+        for index in range(PROBE_MAX_CANDIDATES)
+    ]
+    assert flow._probe_progress_action == "testing_credentials"
+
+
+async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
+    """A frontend refresh while probing shows the current X/Y progress text."""
+    flow = build_flow(hass)
+    task = hass.async_create_task(asyncio.sleep(0.01))
+    flow._probe_task = cast(Any, task)
+    flow._probe_progress_action = "testing_credentials"
+    flow._probe_progress_placeholders = {
+        "done": "3",
+        "total": str(PROBE_MAX_CANDIDATES),
+    }
+    try:
+        progress = await flow.async_step_probe()
+    finally:
+        await task
+    assert progress["type"] == FlowResultType.SHOW_PROGRESS
+    assert progress["progress_action"] == "testing_credentials"
+    assert progress["description_placeholders"] == {
+        "done": "3",
+        "total": str(PROBE_MAX_CANDIDATES),
+    }
     hass: HomeAssistant,
 ) -> None:
     """Advance candidates after both pair UUIDs conclusively reject."""

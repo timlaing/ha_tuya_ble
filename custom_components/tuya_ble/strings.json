@@ -24,8 +24,7 @@
       "mobile_invalid_keys": "The app returned Bluetooth keys that cannot be used. No invalid keys were saved.",
       "mobile_missing_key": "The app did not return the extra Bluetooth security key for this device.",
       "device_not_registered": "No device in this Tuya account could be verified against the Bluetooth device.",
-      "ambiguous_cloud_identity": "Several cloud records matched this Bluetooth device, so Home Assistant cannot choose one. Remove the duplicate devices from your Tuya account and try again.",
-      "too_many_candidates": "More than four eligible devices were found in this Tuya account, so Bluetooth verification was not attempted. Remove unused devices of this type from the account and try again.",
+"ambiguous_cloud_identity": "Several cloud records matched this Bluetooth device, so Home Assistant cannot choose one. Remove the duplicate devices from your Tuya account and try again.",
       "bluetooth_probe_failed": "Bluetooth communication failed before the cloud credentials could be verified. Move the device closer and try again.",
       "cloud_refresh_failed": "Could not refresh the Tuya cloud device list. Try again later.",
       "probe_setup_failed": "Could not prepare device verification. Try again later.",
@@ -57,6 +56,7 @@
     "flow_title": "{name}",
     "progress": {
       "fetch_mobile": "Retrieving this device's Bluetooth key and information...",
+      "testing_credentials": "Testing device credentials {done}/{total}...",
       "verify_device": "Checking that Home Assistant can connect to the device over Bluetooth..."
     },
     "step": {
