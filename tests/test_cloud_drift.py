@@ -169,7 +169,7 @@ def test_drift_candidates_require_cloud_identity(hass: HomeAssistant) -> None:
 
 
 async def test_no_candidates_skips_cloud_lookup(hass: HomeAssistant) -> None:
-    """A fresh install performs no drift lookup after login."""
+    """A fresh install performs no lookup and prunes drift for removed entries."""
     manager = MagicMock()
     manager.get_cloud_device_by_uuid = AsyncMock()
     ir.async_create_issue(
@@ -183,9 +183,7 @@ async def test_no_candidates_skips_cloud_lookup(hass: HomeAssistant) -> None:
     )
     await async_check_cloud_drift(hass, cast(Any, manager))
     manager.get_cloud_device_by_uuid.assert_not_called()
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
-    assert issue is not None
-    assert stored_drift(issue) == {"removed-entry": ["local_key"]}
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
 
 
 async def test_manager_without_lookup_is_ignored(hass: HomeAssistant) -> None:
