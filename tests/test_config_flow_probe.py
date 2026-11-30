@@ -557,146 +557,69 @@ async def test_claimed_exact_rejection_still_probes_fallback_candidate(
     assert probed_ids == [claimed.device_id, fallback.device_id]
 
 
-async def test_candidate_cap_reports_probe_progress(hass: HomeAssistant) -> None:
-    """Extra candidates do not abort, and each probe publishes an X/Y update."""
-
-
-async def test_candidate_cap_reports_probe_progress(hass: HomeAssistant) -> None:
-    """Extra candidates do not abort, and each probe publishes an X/Y update."""
-    flow, discovery = _flow(
-        hass,
-        [
-            make_credentials(uuid=f"cloud-{i}", device_id=f"device-{i}")
-            for i in range(PROBE_MAX_CANDIDATES + 2)
-        ],
-    )
-    fractions: list[float] = []
-    placeholders: list[dict[str, str]] = []
-
-    def record_refresh() -> None:
-        assert flow._probe_progress_placeholders is not None
-        placeholders.append(dict(flow._probe_progress_placeholders))
-
-    with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
-        patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
-        patch(
-            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
-            new_callable=AsyncMock,
-            return_value=ProbeOutcome.REJECTED,
-        ) as probe,
-    ):
-        result, error = await _setup(flow, discovery)
-    assert result is None
-    assert error == "device_not_registered"
-    assert list(
-        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
-    ) == [f"device-{i}" for i in range(PROBE_MAX_CANDIDATES)]
-    assert update.call_count == PROBE_MAX_CANDIDATES
-    assert notify.call_count == PROBE_MAX_CANDIDATES
-    assert fractions == [
-        (index + 1) / PROBE_MAX_CANDIDATES for index in range(PROBE_MAX_CANDIDATES)
-    ]
-    assert placeholders == [
-        {"done": str(index + 1), "total": str(PROBE_MAX_CANDIDATES)}
-        for index in range(PROBE_MAX_CANDIDATES)
-    ]
-    assert flow._probe_progress_action == "testing_credentials"
-
-
-async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
-    """A frontend refresh while probing shows the current X/Y progress text."""
-    flow = build_flow(hass)
-    task = hass.async_create_task(asyncio.sleep(0.01))
-    flow._probe_task = cast(Any, task)
-    flow._probe_progress_action = "testing_credentials"
-    flow._probe_progress_placeholders = {
-        "done": "3",
-        "total": str(PROBE_MAX_CANDIDATES),
-    }
-    try:
-        progress = await flow.async_step_probe()
-    finally:
-        await task
-    assert progress["type"] == FlowResultType.SHOW_PROGRESS
-    assert progress["progress_action"] == "testing_credentials"
-    assert progress["description_placeholders"] == {
-        "done": "3",
-        "total": str(PROBE_MAX_CANDIDATES),
-    }
-
-
-async def test_candidate_cap_reports_probe_progress(hass: HomeAssistant) -> None:
-    """Extra candidates do not abort, and each probe publishes an X/Y update."""
-    flow, discovery = _flow(
-        hass,
-        [
-            make_credentials(uuid=f"cloud-{i}", device_id=f"device-{i}")
-            for i in range(PROBE_MAX_CANDIDATES + 2)
-        ],
-    )
-    fractions: list[float] = []
-    placeholders: list[dict[str, str]] = []
-
-    def record_refresh() -> None:
-        assert flow._probe_progress_placeholders is not None
-        placeholders.append(dict(flow._probe_progress_placeholders))
-
-    with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
-        patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
-        patch(
-            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
-            new_callable=AsyncMock,
-            return_value=ProbeOutcome.REJECTED,
-        ) as probe,
-    ):
-        result, error = await _setup(flow, discovery)
-    assert result is None
-    assert error == "device_not_registered"
-    assert list(
-        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
-    ) == [f"device-{i}" for i in range(PROBE_MAX_CANDIDATES)]
-    assert update.call_count == PROBE_MAX_CANDIDATES
-    assert notify.call_count == PROBE_MAX_CANDIDATES
-    assert fractions == [
-        (index + 1) / PROBE_MAX_CANDIDATES for index in range(PROBE_MAX_CANDIDATES)
-    ]
-    assert placeholders == [
-        {"done": str(index + 1), "total": str(PROBE_MAX_CANDIDATES)}
-        for index in range(PROBE_MAX_CANDIDATES)
-    ]
-    assert flow._probe_progress_action == "testing_credentials"
-
-
-async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
-    """A frontend refresh while probing shows the current X/Y progress text."""
-    flow = build_flow(hass)
-    task = hass.async_create_task(asyncio.sleep(0.01))
-    flow._probe_task = cast(Any, task)
-    flow._probe_progress_action = "testing_credentials"
-    flow._probe_progress_placeholders = {
-        "done": "3",
-        "total": str(PROBE_MAX_CANDIDATES),
-    }
-    try:
-        progress = await flow.async_step_probe()
-    finally:
-        await task
-    assert progress["type"] == FlowResultType.SHOW_PROGRESS
-    assert progress["progress_action"] == "testing_credentials"
-    assert progress["description_placeholders"] == {
-        "done": "3",
-        "total": str(PROBE_MAX_CANDIDATES),
-    }
-
-
 @pytest.mark.parametrize("candidates", [3, PROBE_MAX_CANDIDATES + 2])
 async def test_candidate_cap_reports_probe_progress(
     hass: HomeAssistant, candidates: int
 ) -> None:
     """Each probe reports X/Y against the eligible count, capped at the cap."""
     total = min(candidates, PROBE_MAX_CANDIDATES)
+    flow, discovery = _flow(
+        hass,
+        [
+            make_credentials(uuid=f"cloud-{index}", device_id=f"device-{index}")
+            for index in range(candidates)
+        ],
+    )
+    fractions: list[float] = []
+    placeholders: list[dict[str, str]] = []
+
+    def record_refresh() -> None:
+        assert flow._probe_progress_placeholders is not None
+        placeholders.append(dict(flow._probe_progress_placeholders))
+
+    with (
+        patch.object(flow, "async_update_progress", side_effect=fractions.append),
+        patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
+        ) as probe,
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_not_registered"
+    assert list(
+        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
+    ) == [f"device-{index}" for index in range(total)]
+    assert fractions == [(index + 1) / total for index in range(total)]
+    assert placeholders == [
+        {"done": str(index + 1), "total": str(total)} for index in range(total)
+    ]
+    assert placeholders[1] == {"done": "2", "total": str(total)}
+    assert flow._probe_progress_action == "testing_credentials"
+
+
+async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
+    """A frontend refresh while probing shows the current X/Y progress text."""
+    flow = build_flow(hass)
+    task = hass.async_create_task(asyncio.sleep(0.01))
+    flow._probe_task = cast(Any, task)
+    flow._probe_progress_action = "testing_credentials"
+    flow._probe_progress_placeholders = {"done": "2", "total": "3"}
+    try:
+        progress = await flow.async_step_probe()
+    finally:
+        await task
+    assert progress["type"] == FlowResultType.SHOW_PROGRESS
+    assert progress["progress_action"] == "testing_credentials"
+    assert progress["description_placeholders"] == {"done": "2", "total": "3"}
+
+
+async def test_first_candidate_rejected_then_second_matches(
+    hass: HomeAssistant,
+) -> None:
+    """Advance candidates after both pair UUIDs conclusively reject."""
     candidates = [
         make_credentials(uuid="cloud-a", device_id="device-a", product_id="prod"),
         make_credentials(uuid="cloud-b", device_id="device-b", product_id="prod"),
