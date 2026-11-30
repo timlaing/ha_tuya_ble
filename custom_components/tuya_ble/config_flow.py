@@ -601,7 +601,7 @@ class TuyaBLEConfigFlow(
         await async_setup_registry(self.hass)
         lock, claims = _probe_state(self.hass)
         async with lock:
-count, candidates = await manager.get_probe_candidates(
+            count, candidates = await manager.get_probe_candidates(
                 advertisement.uuid,
                 advertisement.product_id,
                 allow_advertised_uuid=True,
@@ -612,7 +612,11 @@ count, candidates = await manager.get_probe_candidates(
             claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
-                    discovery_info, advertisement, iter((claimed_credentials,)), claims
+                    discovery_info,
+                    advertisement,
+                    iter((claimed_credentials,)),
+                    claims,
+                    count,
                 )
                 if result[0] is not None:
                     return result
@@ -623,6 +627,15 @@ count, candidates = await manager.get_probe_candidates(
                     if candidate.device_id != claimed_credentials.device_id
                 )
             result = await self._async_probe_candidates(
+                discovery_info, advertisement, candidates, claims, count
+            )
+            if (
+                result[0] is None
+                and result[2] == "device_not_registered"
+                and claimed_error not in ("", "device_not_registered")
+            ):
+                return None, None, claimed_error
+            return result
 
     async def _async_probe_candidates(
         self,
@@ -630,6 +643,7 @@ count, candidates = await manager.get_probe_candidates(
         advertisement: TuyaBLEAdvertisementInfo,
         candidates: Iterator[TuyaBLEDeviceCredentials],
         claims: dict[str, ProbeClaim],
+        count: int,
     ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
         """Probe unclaimed candidates in order, up to the probe cap.
 
@@ -640,6 +654,7 @@ count, candidates = await manager.get_probe_candidates(
         """
         probe_failed = False
         probed = 0
+        total = max(1, min(count, PROBE_MAX_CANDIDATES))
         matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
         for credentials in candidates:
             self._abort_if_flow_removed()
@@ -662,7 +677,7 @@ count, candidates = await manager.get_probe_candidates(
                 probe_failed = True
             if outcome is not None:
                 probed += 1
-                self._async_report_probe_progress(probed)
+                self._async_report_probe_progress(probed, total)
                 if probed >= PROBE_MAX_CANDIDATES:
                     break
         if len(matches) > 1:
@@ -676,16 +691,21 @@ count, candidates = await manager.get_probe_candidates(
                 discovery_info.address,
             )
             return matched, pairing_uuid, ""
+        return (
+            None,
+            None,
+            ("bluetooth_probe_failed" if probe_failed else "device_not_registered"),
+        )
 
     @callback
-    def _async_report_probe_progress(self, done: int) -> None:
-        """Publish the credential probes completed out of the probe cap."""
+    def _async_report_probe_progress(self, done: int, total: int) -> None:
+        """Publish the credential probes completed out of the eligible total."""
         self._probe_progress_action = "testing_credentials"
         self._probe_progress_placeholders = {
             "done": str(done),
-            "total": str(PROBE_MAX_CANDIDATES),
+            "total": str(total),
         }
-        self.async_update_progress(done / PROBE_MAX_CANDIDATES)
+        self.async_update_progress(done / total)
         self.async_notify_flow_changed()
 
     async def _async_try_probe_cloud_candidate(
