@@ -42,7 +42,11 @@ class CandidateManager(FakeManager):
         self.candidates = candidates
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         return len(self.candidates), iter(self.candidates)
 
@@ -356,6 +360,60 @@ async def test_first_candidate_rejected_then_second_matches(
         "cloud-a",
         "1234567890abcdef",
     ]
+
+
+async def test_indistinguishable_matches_leave_identity_unresolved(
+    hass: HomeAssistant,
+) -> None:
+    """Two matching records are not resolved by silently storing the first."""
+    candidates = [
+        make_credentials(
+            uuid="1234567890abcdef", device_id=device_id, product_id="prod"
+        )
+        for device_id in ("device-a", "device-b")
+    ]
+    flow, discovery = _flow(hass, candidates)
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        return_value=ProbeOutcome.MATCHED,
+    ) as probe:
+        result, error = await _setup(flow, discovery)
+
+    assert result is None
+    assert error == "ambiguous_cloud_identity"
+    assert probe.await_count == 2
+    assert not _probe_state(hass)[1]
+
+
+async def test_sole_match_is_stored_after_other_candidates_fail(
+    hass: HomeAssistant,
+) -> None:
+    """A single match still wins, even with candidates probed after it."""
+    candidates = [
+        make_credentials(
+            uuid="1234567890abcdef", device_id=device_id, product_id="prod"
+        )
+        for device_id in ("device-a", "device-b", "device-c")
+    ]
+    flow, discovery = _flow(hass, candidates)
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        side_effect=[
+            ProbeOutcome.REJECTED,
+            ProbeOutcome.MATCHED,
+            ProbeOutcome.REJECTED,
+        ],
+    ) as probe:
+        result, error = await _setup(flow, discovery)
+
+    assert error is None
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_DEVICE_ID] == "device-b"
+    assert result["data"][CONF_UUID] == "1234567890abcdef"
+    assert probe.await_count == 3
+    assert set(_probe_state(hass)[1]) == {"device-b"}
 
 
 async def test_probe_reservation_and_expiration(hass: HomeAssistant) -> None:

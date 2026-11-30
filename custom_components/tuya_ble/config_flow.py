@@ -549,7 +549,9 @@ class TuyaBLEConfigFlow(
         lock, claims = _probe_state(self.hass)
         async with lock:
             count, candidates = await manager.get_probe_candidates(
-                advertisement.uuid, advertisement.product_id
+                advertisement.uuid,
+                advertisement.product_id,
+                allow_advertised_uuid=True,
             )
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
@@ -570,10 +572,13 @@ class TuyaBLEConfigFlow(
         """Probe unclaimed candidates in order, up to the probe cap.
 
         The cap also bounds unverified-hint fallbacks queued after the count;
-        claimed and unmapped records do no BLE I/O, so they use no slot.
+        claimed and unmapped records do no BLE I/O, so they use no slot. Every
+        match is collected: two indistinguishable matches are not resolved by
+        silently choosing one.
         """
         probe_failed = False
         probed = 0
+        matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
         for credentials in candidates:
             self._abort_if_flow_removed()
             if credentials.device_id in claims:
@@ -583,26 +588,30 @@ class TuyaBLEConfigFlow(
             )
             self._abort_if_flow_removed()
             if outcome == ProbeOutcome.MATCHED and pairing_uuid is not None:
-                reserve_device(
-                    claims,
-                    credentials.device_id,
-                    self._probe_claim_owner,
-                    discovery_info.address,
-                )
-                return (
+                matches.append((
                     replace(
                         credentials,
                         connection_profile=self._verified_profile,
                         security_mode=self._verified_security_mode,
                     ),
                     pairing_uuid,
-                    "",
-                )
-            if outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
+                ))
+            elif outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
                 probe_failed = True
             probed += outcome is not None
             if probed >= PROBE_MAX_CANDIDATES:
                 break
+        if len(matches) > 1:
+            return None, None, "ambiguous_cloud_identity"
+        if matches:
+            matched, pairing_uuid = matches[0]
+            reserve_device(
+                claims,
+                matched.device_id,
+                self._probe_claim_owner,
+                discovery_info.address,
+            )
+            return matched, pairing_uuid, ""
         return (
             None,
             None,

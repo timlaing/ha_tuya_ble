@@ -116,14 +116,22 @@ install_unlock_check_redaction()
 
 
 def _is_probe_candidate(
-    device: CustomerDevice, advertised_uuid: str, configured: set[str | None]
+    device: CustomerDevice,
+    advertised_uuid: str,
+    configured: set[str | None],
+    *,
+    allow_advertised_uuid: bool = False,
 ) -> bool:
     """Allow only complete, unclaimed BLE cloud records with frame-safe IDs.
 
     A product/name resemblance is never proof: filtering only bounds the set
-    that the encrypted read-only authentication probe may attempt.
+    that the encrypted read-only authentication probe may attempt. Records
+    carrying the advertised UUID are excluded unless ``allow_advertised_uuid``
+    opts them into probing, as an ambiguous identity cannot be looked up
+    directly.
     """
-    if getattr(device, "uuid", None) == advertised_uuid:
+    same_uuid = getattr(device, "uuid", None) == advertised_uuid
+    if same_uuid and not allow_advertised_uuid:
         return False
     if getattr(device, "id", None) in configured:
         return False
@@ -133,8 +141,11 @@ def _is_probe_candidate(
         for field in fields
     ):
         return False
+    max_id_length = 22 if allow_advertised_uuid and same_uuid else 20
     return (
-        len(device.local_key) >= 6 and len(device.uuid) <= 16 and len(device.id) <= 20
+        len(device.local_key) >= 6
+        and len(device.uuid) <= 16
+        and len(device.id) <= max_id_length
     )
 
 
@@ -198,10 +209,15 @@ class HASSTuyaBLEDeviceManager:
         if force_update:
             await self._hass.async_add_executor_job(self._manager.update_device_cache)
 
-        for device in self._manager.device_map.values():
-            if device.uuid == uuid:
-                return device
-        return None
+        matches = [
+            device
+            for device in self._manager.device_map.values()
+            if device.uuid == uuid
+        ]
+        if len({device.id for device in matches}) > 1:
+            _LOGGER.warning("Multiple Tuya cloud devices match UUID %s", uuid)
+            return None
+        return matches[0] if matches else None
 
     async def get_device_credentials_by_uuid(
         self,
@@ -226,15 +242,26 @@ class HASSTuyaBLEDeviceManager:
         await self._hass.async_add_executor_job(self._manager.update_device_cache)
 
     async def get_probe_candidates(
-        self, advertised_uuid: str, product_id: str | None
+        self,
+        advertised_uuid: str,
+        product_id: str | None,
+        *,
+        allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         """Count eligible records and lazily build credentials in sorted order.
 
-        Records of ``product_id`` come first, then the other eligible records,
-        each group ordered by device ID. The caller checks the returned count
-        against its safety cap before consuming the iterator and builds no
-        probe credentials when the count exceeds it. The count can be smaller
-        than the iterator, so the caller also stops after the cap's probes.
+        With ``allow_advertised_uuid``, records carrying that UUID are eligible
+        and come first, followed by records of ``product_id`` and then the
+        other eligible records, each group ordered by device ID. If any
+        same-UUID records are eligible, only they are counted against the
+        safety cap, so unrelated records cannot hide them; the iterator still
+        yields the remaining records as fallbacks. Without the flag, matching
+        UUID records are excluded so the direct credential lookup owns them.
+
+        The caller checks the returned count against its safety cap before
+        consuming the iterator and builds no probe credentials when the count
+        exceeds it. The count can be smaller than the iterator, so the caller
+        also stops after the cap's probes.
 
         Without a decoded identity (empty ``advertised_uuid``) a readable
         product ID is the only hint. It is unverified (bound bytes can be
@@ -255,11 +282,24 @@ class HASSTuyaBLEDeviceManager:
             (
                 device
                 for device in self._manager.device_map.values()
-                if _is_probe_candidate(device, advertised_uuid, configured)
+                if _is_probe_candidate(
+                    device,
+                    advertised_uuid,
+                    configured,
+                    allow_advertised_uuid=allow_advertised_uuid,
+                )
             ),
-            key=lambda device: (device.product_id != product_id, device.id),
+            key=lambda device: (
+                not (allow_advertised_uuid and device.uuid == advertised_uuid),
+                device.product_id != product_id,
+                device.id,
+            ),
         )
         count = len(candidates)
+        if allow_advertised_uuid:
+            same_uuid = sum(device.uuid == advertised_uuid for device in candidates)
+            if same_uuid:
+                count = same_uuid
         if not advertised_uuid and product_id is not None:
             matching = sum(device.product_id == product_id for device in candidates)
             count = matching or count
