@@ -355,14 +355,14 @@ def _diagnostics(
 
 
 # HA's diagnostics platform awaits these hooks; they stay async by contract.
-async def async_get_config_entry_diagnostics(  # nosonar
+async def async_get_config_entry_diagnostics(  # NOSONAR
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     return _diagnostics(hass, entry)
 
 
-async def async_get_device_diagnostics(  # nosonar
+async def async_get_device_diagnostics(  # NOSONAR
     hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device entry."""
