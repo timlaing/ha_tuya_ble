@@ -815,6 +815,32 @@
       "message": "The stored Bluetooth unlock check for this lock is not valid. Choose Refresh the lock unlock check in the integration options. Log in again with the QR code first if requested."
     }
   },
+  "issues": {
+    "cloud_credentials_drifted": {
+      "title": "Tuya BLE cloud credentials changed",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Refresh a Tuya BLE device",
+            "description": "After signing in to Tuya, {count} configured device(s) no longer match the cloud. Choose one to open Reconfigure. Stored keys are only replaced after you verify the device; nothing changes automatically.",
+            "data": {
+              "entry_id": "Device"
+            }
+          },
+          "remove": {
+            "title": "Add the device again",
+            "description": "For this device, {reason}. Home Assistant keeps the existing device and entities, so remove it from the integration and add it again. No keys were changed automatically."
+          }
+        },
+        "abort": {
+          "entry_removed": "The device is no longer configured in Home Assistant.",
+          "reconfigure_unavailable": "Reconfigure could not be opened. Try again from the integration's menu.",
+          "reconfigure_started": "Reconfigure is open. This warning stays until the next cloud check confirms the device is current.",
+          "remove_and_readd": "Remove the device and add it again. This warning stays until the next cloud check no longer sees the old device."
+        }
+      }
+    }
+  },
   "options": {
     "abort": {
       "unlock_check_login_required": "No cloud login is stored for this entry. In the integration options, choose Log in again with the QR code to link your Smart Life or Tuya account, then choose Refresh the lock unlock check. The lock must be in that account with the same device ID and UUID. Manual entries cannot refresh without this cloud link."

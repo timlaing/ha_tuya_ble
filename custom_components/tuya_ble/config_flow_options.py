@@ -18,6 +18,7 @@ import probatio
 from tuya_sharing import LoginControl
 
 from .cloud import HASSTuyaBLEDeviceManager, install_unlock_check_redaction
+from .cloud_drift import async_check_drift_after_login
 from .config_flow_manual import PASSWORD_SELECTOR, validate_key_pair
 from .config_flow_qr import UNKNOWN_ERROR, _QRCodeLoginMixin
 from .const import (
@@ -387,6 +388,7 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         }
         new_data[CONF_TERMINAL_ID] = login_info[CONF_TERMINAL_ID]
         new_data[CONF_ENDPOINT] = login_info[CONF_ENDPOINT]
+        await async_check_drift_after_login(self.hass, new_data)
 
         return self.async_create_entry(
             title="",

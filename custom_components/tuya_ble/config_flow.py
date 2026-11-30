@@ -27,6 +27,7 @@ import probatio
 from tuya_sharing import LoginControl
 
 from .cloud import HASSTuyaBLEDeviceManager
+from .cloud_drift import async_check_cloud_drift
 from .config_flow_manual import MANUAL_STEP, _ManualCredentialsMixin
 from .config_flow_mobile import _MobileLoginMixin, needs_mobile_login
 from .config_flow_options import TuyaBLEOptionsFlow
@@ -990,6 +991,7 @@ class TuyaBLEConfigFlow(
 
         self._manager = HASSTuyaBLEDeviceManager(self.hass, self._data)
         await self._manager.initialize()
+        await async_check_cloud_drift(self.hass, self._manager)
         if self._mobile_region_login:
             return await self._async_mobile_region_ready()
         if self.discovery_info is not None:

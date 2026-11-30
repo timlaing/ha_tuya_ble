@@ -9,6 +9,7 @@ from homeassistant.const import CONF_ADDRESS
 import probatio
 
 from . import _build_credentials_from_entry
+from .cloud_drift import async_check_drift_after_login
 from .config_flow_state import _consume_probe_result
 from .const import CONF_LOCAL_KEY, CONF_SEC_KEY
 from .tuya_ble import decode_tuya_ble_advertisement
@@ -62,6 +63,10 @@ class _ReconfigureMixin:
     ) -> ConfigFlowResult:
         """Verify compatibility for an existing entry without changing entity IDs."""
         flow = cast("TuyaBLEConfigFlow", self)
+        await async_check_drift_after_login(
+            flow.hass,
+            flow._get_reconfigure_entry().options,  # pylint: disable=protected-access
+        )
         async with flow._setup_lock:  # pylint: disable=protected-access
             return await self._async_reconfigure_locked(user_input)
 
