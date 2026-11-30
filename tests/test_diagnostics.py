@@ -28,6 +28,7 @@ from custom_components.tuya_ble.const import (
     CONF_STATUS_RANGE,
     CONF_TERMINAL_ID,
     CONF_TOKEN_INFO,
+    CONF_UNVERIFIED,
     CONF_USER_CODE,
     CONF_UUID,
     DOMAIN,
@@ -200,6 +201,23 @@ async def test_config_entry_diagnostics_shape(hass: HomeAssistant) -> None:
     assert "cloud_device_id_mismatch" not in payload["identity"]
     assert payload["descriptor"]["resolved"] is True
     assert payload["home_assistant"]["devices"] == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"), [(None, False), (True, True), (False, False)]
+)
+async def test_unverified_identity_marker(
+    hass: HomeAssistant, stored: bool | None, expected: bool
+) -> None:
+    """Only the add-anyway opt-in is reported; older entries read as verified."""
+    data = _entry_data()
+    if stored is not None:
+        data[CONF_UNVERIFIED] = stored
+    entry = _add_entry(hass, data=data)
+
+    payload = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert payload["identity"]["unverified"] is expected
 
 
 async def test_mismatched_cloud_uuid_is_exported_offline(hass: HomeAssistant) -> None:
