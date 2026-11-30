@@ -1,4 +1,5 @@
 """Config flow for Tuya BLE integration."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -599,12 +600,14 @@ class TuyaBLEConfigFlow(
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
                     claims.pop(device_id, None)
+            claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
                     discovery_info, advertisement, iter((claimed_credentials,)), claims
                 )
                 if result[0] is not None:
                     return result
+                claimed_error = result[2]
                 candidates = (
                     candidate
                     for candidate in candidates
@@ -612,9 +615,16 @@ class TuyaBLEConfigFlow(
                 )
             if count > PROBE_MAX_CANDIDATES:
                 return None, None, "too_many_candidates"
-            return await self._async_probe_candidates(
+            result = await self._async_probe_candidates(
                 discovery_info, advertisement, candidates, claims
             )
+            if (
+                result[0] is None
+                and result[2] == "device_not_registered"
+                and claimed_error not in ("", "device_not_registered")
+            ):
+                return None, None, claimed_error
+            return result
 
     async def _async_probe_candidates(
         self,

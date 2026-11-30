@@ -451,6 +451,46 @@ async def test_exact_uuid_claimed_device_requires_authenticated_probe(
     assert credentials.local_key not in caplog.text
 
 
+async def test_claimed_exact_probe_error_survives_empty_fallback(
+    hass: HomeAssistant,
+) -> None:
+    """A failed claimed probe is not masked by an empty fallback candidate list."""
+    credentials = make_credentials(
+        uuid="1234567890abcdef",
+        device_id="claimed-device",
+        product_id="prod",
+        local_key="claimed-secret-key",
+    )
+    MockConfigEntry(
+        domain=DOMAIN, data={CONF_DEVICE_ID: credentials.device_id}
+    ).add_to_hass(hass)
+    flow, discovery = _flow(hass, [])
+    flow._manager = cast(
+        Any,
+        real_cloud_manager(
+            hass,
+            [
+                make_cloud_record(
+                    id=credentials.device_id,
+                    uuid=credentials.uuid,
+                    product_id=credentials.product_id,
+                    local_key=credentials.local_key,
+                )
+            ],
+        ),
+    )
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        return_value=ProbeOutcome.INCONCLUSIVE,
+    ) as probe:
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "bluetooth_probe_failed"
+    probe.assert_awaited_once()
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
 async def test_claimed_exact_rejection_still_probes_fallback_candidate(
     hass: HomeAssistant,
 ) -> None:
