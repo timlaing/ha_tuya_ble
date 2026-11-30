@@ -95,7 +95,7 @@ class CloudDriftRepairFlow(RepairsFlow):
 
 # HA's repairs platform awaits this factory, so it must stay async even though
 # building the flow needs no I/O (S7503 does not apply to this API contract).
-async def async_create_fix_flow(  # nosonar
+async def async_create_fix_flow(  # NOSONAR
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Build the repair flow from the issue's entry IDs and field names only."""
