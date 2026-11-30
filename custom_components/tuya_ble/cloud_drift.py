@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import logging
 from typing import Any, cast
 
@@ -33,6 +34,51 @@ FIELD_LABELS = {
     "schema": "data-point schema",
 }
 _SCHEMA_KEYS = ("local_strategy", "status_range")
+
+
+def parse_drift_data(
+    data: Mapping[str, Any], configured_ids: set[str] | None = None
+) -> dict[str, tuple[str, ...]]:
+    """Decode secret-free, per-entry drift fields from stored issue data."""
+    decoded: Any = None
+    raw = data.get("drift")
+    if isinstance(raw, str):
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            decoded = None
+    pairs: list[tuple[str, Any]] = []
+    if isinstance(decoded, dict):
+        pairs = [(str(entry_id), fields) for entry_id, fields in decoded.items()]
+    else:
+        # Carry forward issues written before fields became per-entry.
+        fields = tuple(
+            field
+            for field in str(data.get("fields", "")).split(",")
+            if field in FIELD_LABELS
+        )
+        pairs = [
+            (entry_id, fields)
+            for entry_id in str(data.get("entry_ids", "")).split(",")
+            if entry_id
+        ]
+    parsed: dict[str, tuple[str, ...]] = {}
+    for entry_id, fields in pairs:
+        if configured_ids is not None and entry_id not in configured_ids:
+            continue
+        if isinstance(fields, (list, tuple)):
+            valid = tuple(field for field in fields if field in FIELD_LABELS)
+            if valid:
+                parsed[entry_id] = valid
+    return parsed
+
+
+def encode_drift_data(drift: Mapping[str, tuple[str, ...]]) -> str:
+    """Encode per-entry drift fields without credential values."""
+    return json.dumps(
+        {entry_id: list(fields) for entry_id, fields in sorted(drift.items())},
+        separators=(",", ":"),
+    )
 
 
 def _entry_uuid(entry: ConfigEntry) -> str | None:
@@ -99,12 +145,18 @@ def _drift_fields(entry: ConfigEntry, device: Any) -> tuple[str, ...]:
 async def async_check_cloud_drift(
     hass: HomeAssistant, manager: HASSTuyaBLEDeviceManager
 ) -> None:
-    """Raise one fixable repair when configured devices have stale cloud state."""
+    """Reconcile found devices and keep drift for entries absent from the account."""
     entries = drift_candidates(hass)
     lookup = getattr(manager, "get_cloud_device_by_uuid", None)
     if not entries or not callable(lookup):
         return
-    drifted: list[tuple[ConfigEntry, tuple[str, ...]]] = []
+    configured_ids = {
+        entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)
+    }
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    drift = parse_drift_data(
+        (issue.data or {}) if issue is not None else {}, configured_ids
+    )
     devices: dict[str, Any] = {}
     try:
         for entry in entries:
@@ -114,32 +166,30 @@ async def async_check_cloud_drift(
                 devices[uuid] = await lookup(uuid)
             device = devices[uuid]
             if device is None:
+                # Another account cannot confirm or clear this entry's drift.
                 continue
             if fields := _drift_fields(entry, device):
-                drifted.append((entry, fields))
+                drift[entry.entry_id] = fields
+            else:
+                drift.pop(entry.entry_id, None)
     except Exception:  # pylint: disable=broad-exception-caught
         # SDK exceptions can contain cloud credentials; never echo or log them.
         _LOGGER.debug("Tuya cloud drift check failed")
         return
-    if not drifted:
+    if not drift:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
         return
     ir.async_create_issue(
         hass,
         DOMAIN,
         ISSUE_ID,
-        data={
-            "entry_ids": ",".join(entry.entry_id for entry, _ in drifted),
-            "fields": ",".join(
-                sorted({field for _, fields in drifted for field in fields})
-            ),
-        },
+        data={"drift": encode_drift_data(drift)},
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=TRANSLATION_KEY,
-        translation_placeholders={"count": str(len(drifted))},
+        translation_placeholders={"count": str(len(drift))},
     )
-    _LOGGER.debug("Tuya cloud drift detected for %d configured device(s)", len(drifted))
+    _LOGGER.debug("Tuya cloud drift detected for %d configured device(s)", len(drift))
 
 
 async def async_check_drift_after_login(

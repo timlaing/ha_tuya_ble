@@ -822,19 +822,21 @@
         "step": {
           "confirm": {
             "title": "Refresh a Tuya BLE device",
-            "description": "After signing in to Tuya, {count} configured device(s) no longer match the cloud's {fields}. Choose one to open Reconfigure. Stored keys are only replaced after you verify the device; nothing changes automatically.",
+            "description": "After signing in to Tuya, {count} configured device(s) no longer match the cloud. Choose one to open Reconfigure. Stored keys are only replaced after you verify the device; nothing changes automatically.",
             "data": {
               "entry_id": "Device"
             }
           },
           "remove": {
             "title": "Add the device again",
-            "description": "The Tuya cloud now reports a different device ID. Home Assistant keeps the existing device and entities, so remove this device from the integration and add it again. No keys were changed automatically."
+            "description": "For this device, {reason}. Home Assistant keeps the existing device and entities, so remove it from the integration and add it again. No keys were changed automatically."
           }
         },
         "abort": {
           "entry_removed": "The device is no longer configured in Home Assistant.",
-          "reconfigure_unavailable": "Reconfigure could not be opened. Try again from the integration's menu."
+          "reconfigure_unavailable": "Reconfigure could not be opened. Try again from the integration's menu.",
+          "reconfigure_started": "Reconfigure is open. This warning stays until the next cloud check confirms the device is current.",
+          "remove_and_readd": "Remove the device and add it again. This warning stays until the next cloud check no longer sees the old device."
         }
       }
     }

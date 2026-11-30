@@ -100,8 +100,10 @@ After a Tuya cloud login that refreshes the device list (QR login or
 re-authentication, including an app login reached from Reconfigure), Home Assistant
 compares it with the devices already configured. If a device ID, key or data-point
 schema no longer matches, a repair appears offering a refresh. Choosing a device opens
-**Reconfigure**; a changed cloud device ID requires removing and adding the device
-again. Keys are never changed automatically, and the repair never includes them.
+**Reconfigure**; a changed cloud device ID or a classic device requires removing and
+adding it again. Keys are never changed automatically, and the repair never includes
+them. The warning stays visible until a later cloud check confirms the device is
+current.
 
 ### Connection settings
 

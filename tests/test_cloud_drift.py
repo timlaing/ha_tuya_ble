@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 from typing import Any, cast
@@ -48,6 +49,31 @@ _DEFAULT_SCHEMA = object()
 RECONFIGURE_CHECK = (
     "custom_components.tuya_ble.config_flow_reconfigure.async_check_drift_after_login"
 )
+
+
+def drift_data(drift: dict[str, list[str]]) -> dict[str, str | int | float | None]:
+    """Build issue data in the per-entry format used by the repair."""
+    return {"drift": json.dumps(drift, separators=(",", ":"))}
+
+
+def stored_drift(issue: Any) -> dict[str, list[str]]:
+    """Decode the drift field map from an issue entry."""
+    assert issue.data is not None
+    return cast(dict[str, list[str]], json.loads(issue.data["drift"]))
+
+
+def seed_issue(hass: HomeAssistant, data: dict[str, str | int | float | None]) -> None:
+    """Store an existing drift repair as login-time setup state."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_ID,
+        data=data,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="cloud_credentials_drifted",
+    )
+
 
 SCHEMA = {
     "local_strategy": [{"dp_id": 1, **CLOUD_STRATEGY[1]}],
@@ -146,9 +172,20 @@ async def test_no_candidates_skips_cloud_lookup(hass: HomeAssistant) -> None:
     """A fresh install performs no drift lookup after login."""
     manager = MagicMock()
     manager.get_cloud_device_by_uuid = AsyncMock()
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_ID,
+        data=drift_data({"removed-entry": ["local_key"]}),
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="cloud_credentials_drifted",
+    )
     await async_check_cloud_drift(hass, cast(Any, manager))
     manager.get_cloud_device_by_uuid.assert_not_called()
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert stored_drift(issue) == {"removed-entry": ["local_key"]}
 
 
 async def test_manager_without_lookup_is_ignored(hass: HomeAssistant) -> None:
@@ -192,9 +229,11 @@ async def test_drift_creates_fixable_repair_without_secrets(
     assert issue.is_fixable is True
     assert issue.translation_key == "cloud_credentials_drifted"
     assert issue.translation_placeholders == {"count": "1"}
-    assert issue.data == {
-        "entry_ids": entry.entry_id,
-        "fields": "device_id,local_key,schema,sec_key",
+    assert issue.data == drift_data({
+        entry.entry_id: ["device_id", "local_key", "sec_key", "schema"]
+    })
+    assert stored_drift(issue) == {
+        entry.entry_id: ["device_id", "local_key", "sec_key", "schema"]
     }
     assert manager.lookups == ["cloud-uuid"]
     for secret in ("stored-local-secret", "stored-sec-secret", "new-local-secret"):
@@ -205,6 +244,102 @@ async def test_missing_cloud_device_is_not_drift(hass: HomeAssistant) -> None:
     """A device absent from the refreshed list does not raise a repair."""
     make_entry(hass)
     await async_check_cloud_drift(hass, cast(Any, FakeManager({})))
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+async def test_unmatched_entry_keeps_prior_drift(hass: HomeAssistant) -> None:
+    """A different account cannot clear drift it cannot see."""
+    entry = make_entry(hass)
+    make_entry(hass, entry_id="entry-2", uuid="other-uuid")
+    seed_issue(
+        hass,
+        drift_data({
+            entry.entry_id: ["local_key"],
+            "entry-2": ["device_id"],
+        }),
+    )
+    manager = FakeManager({entry.data[CONF_CLOUD_UUID]: make_cloud_device()})
+    await async_check_cloud_drift(hass, cast(Any, manager))
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert stored_drift(issue) == {"entry-2": ["device_id"]}
+    assert issue.translation_placeholders == {"count": "1"}
+
+
+async def test_all_unmatched_preserve_prior_drift(hass: HomeAssistant) -> None:
+    """An account with none of the drifted devices leaves the repair intact."""
+    make_entry(hass)
+    seed_issue(hass, drift_data({"entry-1": ["device_id"]}))
+    await async_check_cloud_drift(hass, cast(Any, FakeManager({})))
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert stored_drift(issue) == {"entry-1": ["device_id"]}
+
+
+async def test_legacy_issue_data_is_carried_forward(hass: HomeAssistant) -> None:
+    """Issues written with one shared field list still survive an unmatched login."""
+    make_entry(hass)
+    seed_issue(
+        hass,
+        {
+            "entry_ids": "entry-1",
+            "fields": "local_key,schema,not-a-field",
+        },
+    )
+    await async_check_cloud_drift(hass, cast(Any, FakeManager({})))
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert stored_drift(issue) == {"entry-1": ["local_key", "schema"]}
+
+
+async def test_malformed_drift_data_is_dropped(hass: HomeAssistant) -> None:
+    """Corrupt issue data cannot keep a stale warning alive."""
+    entry = make_entry(hass)
+    seed_issue(hass, {"drift": "{not-json"})
+    manager = FakeManager({entry.data[CONF_CLOUD_UUID]: make_cloud_device()})
+    await async_check_cloud_drift(hass, cast(Any, manager))
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+    seed_issue(hass, {"drift": json.dumps({"entry-1": "local_key"})})
+    await async_check_cloud_drift(hass, cast(Any, manager))
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+async def test_unknown_fields_are_discarded(hass: HomeAssistant) -> None:
+    """A field name outside the known set cannot keep a warning alive."""
+    first = make_entry(hass, entry_id="entry-1")
+    second = make_entry(
+        hass, entry_id="entry-2", uuid="other-uuid", device_id="device-2"
+    )
+    seed_issue(
+        hass,
+        {
+            "drift": json.dumps({
+                first.entry_id: ["not-a-field"],
+                second.entry_id: ["local_key"],
+            })
+        },
+    )
+    manager = FakeManager({
+        first.data[CONF_CLOUD_UUID]: make_cloud_device(),
+        second.data[CONF_CLOUD_UUID]: make_cloud_device(device_id="device-2"),
+    })
+    await async_check_cloud_drift(hass, cast(Any, manager))
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+async def test_removed_entry_drift_is_pruned(hass: HomeAssistant) -> None:
+    """Drift for an entry that no longer exists is not carried forward."""
+    entry = make_entry(hass)
+    seed_issue(
+        hass,
+        drift_data({
+            "gone-entry": ["local_key"],
+            entry.entry_id: ["local_key"],
+        }),
+    )
+    manager = FakeManager({entry.data[CONF_CLOUD_UUID]: make_cloud_device()})
+    await async_check_cloud_drift(hass, cast(Any, manager))
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
 
 
@@ -259,7 +394,7 @@ async def test_alternate_cloud_sec_key_field(hass: HomeAssistant) -> None:
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.data is not None
-    assert issue.data["fields"] == "sec_key"
+    assert stored_drift(issue) == {"entry-1": ["sec_key"]}
 
 
 async def test_legacy_uuid_entry_is_checked(hass: HomeAssistant) -> None:
@@ -270,7 +405,7 @@ async def test_legacy_uuid_entry_is_checked(hass: HomeAssistant) -> None:
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.data is not None
-    assert issue.data["fields"] == "device_id"
+    assert stored_drift(issue) == {"entry-1": ["device_id"]}
 
 
 async def test_shared_uuid_is_looked_up_once(hass: HomeAssistant) -> None:
@@ -284,10 +419,13 @@ async def test_shared_uuid_is_looked_up_once(hass: HomeAssistant) -> None:
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.data is not None
-    assert issue.data["entry_ids"] == "entry-1,entry-2"
+    assert stored_drift(issue) == {
+        "entry-1": ["device_id"],
+        "entry-2": ["device_id"],
+    }
     assert issue.translation_placeholders == {"count": "2"}
     assert manager.lookups == ["cloud-uuid"]
-    assert second.entry_id in issue.data["entry_ids"]
+    assert second.entry_id in stored_drift(issue)
 
 
 async def test_login_check_requires_tokens(hass: HomeAssistant) -> None:
@@ -319,7 +457,7 @@ async def test_login_check_refreshes_cloud_list(hass: HomeAssistant) -> None:
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.data is not None
-    assert issue.data["fields"] == "local_key"
+    assert stored_drift(issue) == {"entry-1": ["local_key"]}
     assert "rotated" not in str(issue.data)
     assert login_data == {CONF_TOKEN_INFO: {"t": "token-value"}}
 
@@ -346,19 +484,6 @@ async def test_login_refresh_failure_is_suppressed(
     manager.initialize.assert_awaited_once()
 
 
-def login_info() -> dict[str, Any]:
-    """Build a fake successful QR login payload."""
-    return {
-        "t": "t",
-        "uid": "uid",
-        "expire_time": 3600,
-        "access_token": "fake-token",
-        "refresh_token": "fake-refresh",
-        "terminal_id": "terminal",
-        "endpoint": "https://example.invalid",
-    }
-
-
 async def test_qr_login_checks_configured_devices(hass: HomeAssistant) -> None:
     """A newly initialized QR manager is handed to the drift check."""
     flow = build_flow(hass)
@@ -379,7 +504,9 @@ async def test_qr_login_checks_configured_devices(hass: HomeAssistant) -> None:
             return_value=[],
         ),
     ):
-        await flow._async_qr_login_store_and_advance(login_info())  # pylint: disable=protected-access
+        result = await flow.async_step_scan({})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "no_unconfigured_devices"
     check.assert_awaited_once_with(hass, manager)
 
 
@@ -394,6 +521,19 @@ async def test_options_qr_login_checks_configured_devices(hass: HomeAssistant) -
     check.assert_awaited_once()
     assert check.await_args is not None
     assert check.await_args.args[1][CONF_TOKEN_INFO]["uid"] == "uid"
+
+
+async def finish_mobile_login(hass: HomeAssistant, flow: Any) -> None:
+    """Deliver a completed app-login result through the public finish step."""
+
+    async def result() -> MobileResult:
+        return MobileResult(credentials=make_credentials())
+
+    flow._mobile_task = hass.async_create_task(result())  # pylint: disable=protected-access
+    await flow._mobile_task  # pylint: disable=protected-access
+    await flow.async_step_mobile_finish()
+    if flow._probe_task is not None:  # pylint: disable=protected-access
+        await flow._probe_task  # pylint: disable=protected-access
 
 
 async def test_app_login_with_qr_manager_checks_configured_devices(
@@ -415,12 +555,7 @@ async def test_app_login_with_qr_manager_checks_configured_devices(
             new=AsyncMock(return_value=(None, None, "")),
         ),
     ):
-        await flow._async_accept_mobile(  # pylint: disable=protected-access
-            MobileResult(credentials=make_credentials()),
-            flow._mobile_pending,  # pylint: disable=protected-access
-        )
-        if flow._probe_task is not None:  # pylint: disable=protected-access
-            await flow._probe_task  # pylint: disable=protected-access
+        await finish_mobile_login(hass, flow)
     check.assert_awaited_once_with(hass, manager)
 
     # An app-only login has no Tuya sharing manager, so no cloud list is available.
@@ -436,12 +571,7 @@ async def test_app_login_with_qr_manager_checks_configured_devices(
             new=AsyncMock(return_value=(None, None, "")),
         ),
     ):
-        await flow._async_accept_mobile(  # pylint: disable=protected-access
-            MobileResult(credentials=make_credentials()),
-            flow._mobile_pending,  # pylint: disable=protected-access
-        )
-        if flow._probe_task is not None:  # pylint: disable=protected-access
-            await flow._probe_task  # pylint: disable=protected-access
+        await finish_mobile_login(hass, flow)
     check.assert_not_awaited()
 
 
