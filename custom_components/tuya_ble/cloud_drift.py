@@ -73,6 +73,20 @@ def parse_drift_data(
     return parsed
 
 
+def _prune_stored_drift(hass: HomeAssistant) -> dict[str, tuple[str, ...]]:
+    """Return stored drift limited to configured entries, clearing an empty issue."""
+    configured_ids = {
+        entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)
+    }
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    drift = parse_drift_data(
+        (issue.data or {}) if issue is not None else {}, configured_ids
+    )
+    if issue is not None and not drift:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    return drift
+
+
 def encode_drift_data(drift: Mapping[str, tuple[str, ...]]) -> str:
     """Encode per-entry drift fields without credential values."""
     return json.dumps(
@@ -148,15 +162,9 @@ async def async_check_cloud_drift(
     """Reconcile found devices and keep drift for entries absent from the account."""
     entries = drift_candidates(hass)
     lookup = getattr(manager, "get_cloud_device_by_uuid", None)
+    drift = _prune_stored_drift(hass)
     if not entries or not callable(lookup):
         return
-    configured_ids = {
-        entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)
-    }
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
-    drift = parse_drift_data(
-        (issue.data or {}) if issue is not None else {}, configured_ids
-    )
     devices: dict[str, Any] = {}
     try:
         for entry in entries:
@@ -196,6 +204,7 @@ async def async_check_drift_after_login(
     hass: HomeAssistant, data: Mapping[str, Any]
 ) -> None:
     """Refresh cloud credentials from a completed login and check stored devices."""
+    _prune_stored_drift(hass)
     if not drift_candidates(hass):
         return
     token_info = data.get(CONF_TOKEN_INFO)

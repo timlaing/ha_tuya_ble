@@ -428,6 +428,13 @@ async def test_shared_uuid_is_looked_up_once(hass: HomeAssistant) -> None:
     assert second.entry_id in stored_drift(issue)
 
 
+async def test_removed_last_entry_clears_stored_drift(hass: HomeAssistant) -> None:
+    """An issue for removed entries is pruned before the login check exits."""
+    seed_issue(hass, drift_data({"entry-1": ["local_key"]}))
+    await async_check_drift_after_login(hass, {CONF_TOKEN_INFO: {"t": "token-value"}})
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
 async def test_login_check_requires_tokens(hass: HomeAssistant) -> None:
     """No manager is created without drift candidates or login tokens."""
     with patch(
