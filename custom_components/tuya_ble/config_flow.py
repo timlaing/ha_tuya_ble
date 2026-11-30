@@ -80,7 +80,7 @@ from .tuya_ble import (
     decode_tuya_ble_advertisement,
 )
 
-PROBE_MAX_CANDIDATES = 4
+PROBE_MAX_CANDIDATES = 10
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,6 +119,8 @@ class TuyaBLEConfigFlow(
         self._probe_advertisement: TuyaBLEAdvertisementInfo | None = None
         self._probe_source_step = "device"
         self._probe_error: str | None = None
+        self._probe_progress_action = "verify_device"
+        self._probe_progress_placeholders: dict[str, str] | None = None
         self._verified_profile: ConnectionProfile | None = None
         self._verified_security_mode: SecurityMode | None = None
         self._unverified_credentials: tuple[TuyaBLEDeviceCredentials, str] | None = None
@@ -361,6 +363,8 @@ class TuyaBLEConfigFlow(
         self._probe_discovery = discovery_info
         self._probe_advertisement = advertisement
         self._probe_source_step = source_step
+        self._probe_progress_action = "verify_device"
+        self._probe_progress_placeholders = None
         self._probe_task = self.hass.async_create_task(verification)
         self._probe_task.add_done_callback(_consume_probe_result)
         return self.async_show_progress(
@@ -447,7 +451,10 @@ class TuyaBLEConfigFlow(
             return self.async_abort(reason="unknown")
         if not task.done():
             return self.async_show_progress(
-                step_id="probe", progress_action="verify_device", progress_task=task
+                step_id="probe",
+                progress_action=self._probe_progress_action,
+                description_placeholders=self._probe_progress_placeholders,
+                progress_task=task,
             )
         return self.async_show_progress_done(next_step_id="probe_finish")
 
@@ -604,7 +611,11 @@ class TuyaBLEConfigFlow(
             claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
-                    discovery_info, advertisement, iter((claimed_credentials,)), claims
+                    discovery_info,
+                    advertisement,
+                    iter((claimed_credentials,)),
+                    claims,
+                    count,
                 )
                 if result[0] is not None:
                     return result
@@ -614,10 +625,8 @@ class TuyaBLEConfigFlow(
                     for candidate in candidates
                     if candidate.device_id != claimed_credentials.device_id
                 )
-            if count > PROBE_MAX_CANDIDATES:
-                return None, None, "too_many_candidates"
             result = await self._async_probe_candidates(
-                discovery_info, advertisement, candidates, claims
+                discovery_info, advertisement, candidates, claims, count
             )
             if (
                 result[0] is None
@@ -633,6 +642,7 @@ class TuyaBLEConfigFlow(
         advertisement: TuyaBLEAdvertisementInfo,
         candidates: Iterator[TuyaBLEDeviceCredentials],
         claims: dict[str, ProbeClaim],
+        count: int,
     ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
         """Probe unclaimed candidates in order, up to the probe cap.
 
@@ -643,6 +653,7 @@ class TuyaBLEConfigFlow(
         """
         probe_failed = False
         probed = 0
+        total = max(1, min(count, PROBE_MAX_CANDIDATES))
         matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
         for credentials in candidates:
             self._abort_if_flow_removed()
@@ -663,9 +674,11 @@ class TuyaBLEConfigFlow(
                 ))
             elif outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
                 probe_failed = True
-            probed += outcome is not None
-            if probed >= PROBE_MAX_CANDIDATES:
-                break
+            if outcome is not None:
+                probed += 1
+                self._async_report_probe_progress(probed, total)
+                if probed >= PROBE_MAX_CANDIDATES:
+                    break
         if len(matches) > 1:
             return None, None, "ambiguous_cloud_identity"
         if matches:
@@ -682,6 +695,17 @@ class TuyaBLEConfigFlow(
             None,
             ("bluetooth_probe_failed" if probe_failed else "device_not_registered"),
         )
+
+    @callback
+    def _async_report_probe_progress(self, done: int, total: int) -> None:
+        """Publish the credential probes completed out of the eligible total."""
+        self._probe_progress_action = "testing_credentials"
+        self._probe_progress_placeholders = {
+            "done": str(done),
+            "total": str(total),
+        }
+        self.async_update_progress(done / total)
+        self.async_notify_flow_changed()
 
     async def _async_try_probe_cloud_candidate(
         self,

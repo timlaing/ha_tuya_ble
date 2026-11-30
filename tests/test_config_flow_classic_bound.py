@@ -248,9 +248,10 @@ async def test_undecoded_bound_classic_fallbacks_stay_within_cap(
         result, error = await _setup(flow, discovery)
     assert result is None
     assert error == "device_not_registered"
+    fallbacks = sorted(f"b-other-{index}" for index in range(PROBE_MAX_CANDIDATES + 1))
     assert [call.args[2].device_id for call in probe.await_args_list] == [
         "a-hint",
-        *(f"b-other-{index}" for index in range(PROBE_MAX_CANDIDATES - 1)),
+        *fallbacks[: PROBE_MAX_CANDIDATES - 1],
     ]
 
 
@@ -304,10 +305,10 @@ async def test_undecoded_bound_classic_skipped_records_use_no_slot(
     ]
 
 
-async def test_undecoded_bound_classic_too_many_hint_matches(
+async def test_undecoded_bound_classic_hint_matches_are_capped(
     hass: HomeAssistant,
 ) -> None:
-    """More hint-matching records than the cap still probes nothing."""
+    """More hint-matching records than the cap probe only the first ones."""
     discovery = _discovery()
     devices = [
         make_device(
@@ -319,11 +320,16 @@ async def test_undecoded_bound_classic_too_many_hint_matches(
         for index in range(PROBE_MAX_CANDIDATES + 1)
     ]
     flow = _cloud_flow(hass, discovery, devices)
-    with patch(_PROBE_PATCH, new_callable=AsyncMock) as probe:
+    with patch(
+        _PROBE_PATCH, new_callable=AsyncMock, return_value=ProbeOutcome.REJECTED
+    ) as probe:
         result, error = await _setup(flow, discovery)
     assert result is None
-    assert error == "too_many_candidates"
-    probe.assert_not_awaited()
+    assert error == "device_not_registered"
+    expected = sorted(f"hint-{index}" for index in range(PROBE_MAX_CANDIDATES + 1))[
+        :PROBE_MAX_CANDIDATES
+    ]
+    assert [attempt.args[2].device_id for attempt in probe.await_args_list] == expected
 
 
 async def test_undecoded_unbound_classic_is_not_probed(hass: HomeAssistant) -> None:
