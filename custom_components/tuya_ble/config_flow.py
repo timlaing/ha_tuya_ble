@@ -7,7 +7,7 @@ from collections.abc import Coroutine, Iterator
 from dataclasses import replace
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
@@ -38,6 +38,7 @@ from .config_flow_scan import (
 )
 from .config_flow_state import (
     ProbeClaim,
+    ProbeResult,
     _consume_probe_result,
     build_entry_data,
     claimed_elsewhere,
@@ -240,24 +241,39 @@ class TuyaBLEConfigFlow(
         )
 
     async def _async_exact_uuid_credentials(
-        self,
-        manager: HASSTuyaBLEDeviceManager,
-        address: str,
-        uuid: str,
-    ) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
-        """Resolve an exact UUID unless another entry owns its cloud device ID."""
+        self, manager: HASSTuyaBLEDeviceManager, address: str, uuid: str
+    ) -> tuple[TuyaBLEDeviceCredentials | None, bool, bool]:
+        """Resolve an exact UUID, marking records owned by another entry."""
         credentials, refresh_failed = await self._async_lookup_credentials(
             manager, address, uuid
         )
-        if credentials is not None and self._device_id_configured(
+        claimed = credentials is not None and self._device_id_configured(
             credentials.device_id
-        ):
+        )
+        if claimed:
             _LOGGER.debug(
                 "%s: cloud device ID already configured, verifying ownership over BLE",
                 address,
             )
-            return None, refresh_failed
-        return credentials, refresh_failed
+        return credentials, refresh_failed, claimed
+
+    def _identity_verification(
+        self,
+        discovery_info: BluetoothServiceInfoBleak,
+        advertisement: TuyaBLEAdvertisementInfo,
+        credentials: TuyaBLEDeviceCredentials | None,
+        claimed: bool,
+    ) -> Coroutine[Any, Any, ProbeResult] | None:
+        """Return the authenticated probe needed for this identity, if any."""
+        if credentials is None:
+            return self._async_probe_fallback(discovery_info, advertisement)
+        if advertisement.protocol_version == 4:
+            return self._async_verify_v4(discovery_info, credentials)
+        if claimed:
+            return self._async_probe_fallback(
+                discovery_info, advertisement, credentials
+            )
+        return None
 
     async def _async_setup_address_locked(
         self, address: str
@@ -278,42 +294,41 @@ class TuyaBLEConfigFlow(
         discovery_info, advertisement, error = await self._async_scan_identity(address)
         if discovery_info is None or advertisement is None:
             return None, error
-
         if advertisement.uuid:
-            credentials, refresh_failed = await self._async_exact_uuid_credentials(
+            lookup = await self._async_exact_uuid_credentials(
                 self._manager, address, advertisement.uuid
             )
+            credentials, refresh_failed, claimed = lookup
         else:
             _LOGGER.debug(
                 "%s: bound classic identity not decoded, probing cloud candidates, %s",
                 address,
                 _advertisement_hex(discovery_info),
             )
-            credentials, refresh_failed = (
-                None,
-                await self._async_refresh_cloud(self._manager, address),
-            )
+            credentials = None
+            refresh_failed = await self._async_refresh_cloud(self._manager, address)
+            claimed = False
         self._abort_if_flow_removed()
-        pairing_uuid: str | None = None
         self._verified_profile = None
         self._verified_security_mode = None
-        if credentials is None or advertisement.protocol_version == 4:
+        verification = self._identity_verification(
+            discovery_info, advertisement, credentials, claimed
+        )
+        if verification is not None:
             self._get_device_info_error = credentials is None
             self._probe_refresh_failed = refresh_failed
             return self._start_probe(
                 discovery_info,
                 advertisement,
-                self._async_probe_fallback(discovery_info, advertisement)
-                if credentials is None
-                else self._async_verify_v4(discovery_info, credentials),
+                verification,
                 "discovered_device"
                 if self.discovery_info is not None
                 and self.discovery_info.address == address
                 else "device",
             ), None
-
+        verified = cast(TuyaBLEDeviceCredentials, credentials)
         return self._create_device_entry(
-            discovery_info, advertisement, credentials, pairing_uuid
+            discovery_info, advertisement, verified, None
         ), None
 
     async def _async_scan_identity(
@@ -565,6 +580,7 @@ class TuyaBLEConfigFlow(
         self,
         discovery_info: BluetoothServiceInfoBleak,
         advertisement: TuyaBLEAdvertisementInfo,
+        claimed_credentials: TuyaBLEDeviceCredentials | None = None,
     ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
         """Use only an authenticated read to associate a cloud record with BLE."""
         if not advertisement.is_bound:
@@ -583,6 +599,17 @@ class TuyaBLEConfigFlow(
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
                     claims.pop(device_id, None)
+            if claimed_credentials is not None:
+                result = await self._async_probe_candidates(
+                    discovery_info, advertisement, iter((claimed_credentials,)), claims
+                )
+                if result[0] is not None:
+                    return result
+                candidates = (
+                    candidate
+                    for candidate in candidates
+                    if candidate.device_id != claimed_credentials.device_id
+                )
             if count > PROBE_MAX_CANDIDATES:
                 return None, None, "too_many_candidates"
             return await self._async_probe_candidates(

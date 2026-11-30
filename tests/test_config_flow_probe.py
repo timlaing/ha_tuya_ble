@@ -1,6 +1,6 @@
 """Automatic fallback is gated by authenticated status, not names or UUID guesses."""
 
-# pylint: disable=protected-access
+# pylint: disable=protected-access,too-many-lines
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import gc
 import logging
 import time
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
@@ -19,6 +20,7 @@ from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.tuya_ble.cloud import HASSTuyaBLEDeviceManager
 from custom_components.tuya_ble.config_flow import TuyaBLEConfigFlow
 from custom_components.tuya_ble.config_flow_state import probe_state as _probe_state
 from custom_components.tuya_ble.const import (
@@ -49,6 +51,35 @@ class CandidateManager(FakeManager):
         allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
         return len(self.candidates), iter(self.candidates)
+
+
+def make_cloud_record(**overrides: Any) -> Any:
+    """Build a minimal tuya_sharing cloud record for candidate selection."""
+    values: dict[str, Any] = {
+        "id": "cloud-device",
+        "uuid": "1234567890abcdef",
+        "local_key": "abcdef",
+        "category": "wk",
+        "product_id": "prod",
+        "name": "Cloud device",
+        "product_name": "Product",
+        "function": {},
+        "status_range": {},
+        "local_strategy": {},
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def real_cloud_manager(
+    hass: HomeAssistant, devices: list[Any]
+) -> HASSTuyaBLEDeviceManager:
+    """Wire a real cloud manager to an in-memory SDK device map."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(
+        Any, SimpleNamespace(device_map={device.id: device for device in devices})
+    )
+    return manager
 
 
 @dataclass
@@ -359,18 +390,39 @@ async def test_exact_uuid_unclaimed_device_creates_entry_directly(
 async def test_exact_uuid_claimed_device_requires_authenticated_probe(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A cloud ID owned by another entry cannot silently create a second entry."""
+    """A configured cloud ID is explicitly probed and cannot create a duplicate."""
     credentials = make_credentials(
-        uuid="1234567890abcdef", device_id="claimed-device", product_id="prod"
+        uuid="1234567890abcdef",
+        device_id="claimed-device",
+        product_id="prod",
+        local_key="claimed-secret-key",
     )
     existing = MockConfigEntry(
         domain=DOMAIN, data={CONF_DEVICE_ID: credentials.device_id}
     )
     existing.add_to_hass(hass)
-    flow, discovery = _flow(hass, [credentials])
-    manager = cast(CandidateManager, flow._manager)
-    manager.credentials = credentials
+    flow, discovery = _flow(hass, [])
+    manager = real_cloud_manager(
+        hass,
+        [
+            make_cloud_record(
+                id=credentials.device_id,
+                uuid=credentials.uuid,
+                product_id=credentials.product_id,
+                local_key=credentials.local_key,
+            )
+        ],
+    )
+    flow._manager = cast(Any, manager)
+    count, candidates = await manager.get_probe_candidates(
+        credentials.uuid, credentials.product_id, allow_advertised_uuid=True
+    )
+    assert count == 0
+    assert not list(candidates)
     with (
+        patch.object(
+            manager, "get_probe_candidates", wraps=manager.get_probe_candidates
+        ) as selection,
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
             new_callable=AsyncMock,
@@ -381,9 +433,15 @@ async def test_exact_uuid_claimed_device_requires_authenticated_probe(
         result, error = await _setup(flow, discovery)
     assert result is None
     assert error == "device_verification_expired"
+    selection.assert_awaited_once_with(
+        credentials.uuid, credentials.product_id, allow_advertised_uuid=True
+    )
     probe.assert_awaited_once()
     assert probe.await_args is not None
-    assert probe.await_args.args[2] is credentials
+    probed = probe.await_args.args[2]
+    assert probed.device_id == credentials.device_id
+    assert probed.uuid == credentials.uuid
+    assert probe.await_args.args[3] == credentials.uuid
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].entry_id == existing.entry_id
@@ -391,6 +449,62 @@ async def test_exact_uuid_claimed_device_requires_authenticated_probe(
     assert "cloud device ID already configured" in caplog.text
     assert credentials.device_id not in caplog.text
     assert credentials.local_key not in caplog.text
+
+
+async def test_claimed_exact_rejection_still_probes_fallback_candidate(
+    hass: HomeAssistant,
+) -> None:
+    """A rejected claimed record does not hide an unrelated authenticated match."""
+    claimed = make_credentials(
+        uuid="1234567890abcdef",
+        device_id="claimed-device",
+        product_id="prod",
+        local_key="claimed-secret-key",
+    )
+    MockConfigEntry(
+        domain=DOMAIN, data={CONF_DEVICE_ID: claimed.device_id}
+    ).add_to_hass(hass)
+    fallback = make_credentials(
+        uuid="other-uuid",
+        device_id="fallback-device",
+        product_id="prod",
+        local_key="fallback-secret-key",
+    )
+    flow, discovery = _flow(hass, [])
+    flow._manager = cast(
+        Any,
+        real_cloud_manager(
+            hass,
+            [
+                make_cloud_record(
+                    id=claimed.device_id,
+                    uuid=claimed.uuid,
+                    product_id=claimed.product_id,
+                    local_key=claimed.local_key,
+                ),
+                make_cloud_record(
+                    id=fallback.device_id,
+                    uuid=fallback.uuid,
+                    product_id=fallback.product_id,
+                    local_key=fallback.local_key,
+                ),
+            ],
+        ),
+    )
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        side_effect=[ProbeOutcome.REJECTED, ProbeOutcome.MATCHED],
+    ) as probe:
+        result, error = await _setup(flow, discovery)
+    assert error is None
+    assert result is not None
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    entry_data = cast(dict[str, Any], result["data"])
+    assert entry_data[CONF_DEVICE_ID] == fallback.device_id
+    assert probe.await_count == 2
+    probed_ids = [call.args[2].device_id for call in probe.await_args_list]
+    assert probed_ids == [claimed.device_id, fallback.device_id]
 
 
 async def test_first_candidate_rejected_then_second_matches(
