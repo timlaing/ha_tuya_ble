@@ -293,7 +293,11 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
         """Dispatch an incoming command or response to its handler."""
         expected = self._input_expected_codes.get(response_to)
         if expected is not None and expected != code:
-            raise TuyaBLEDataFormatError()
+            if not (
+                expected == TuyaBLECode.FUN_SENDER_DEVICE_STATUS
+                and code == TuyaBLECode.FUN_SENDER_DPS
+            ):
+                raise TuyaBLEDataFormatError()
         header = self._v4_write_headers.get(response_to)
         if header is not None and data[:5] != header:
             raise TuyaBLEDataFormatError()
