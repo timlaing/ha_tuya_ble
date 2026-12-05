@@ -1,6 +1,25 @@
 category: kg
 product_id: 4ctjfrzq
 entities:
+  sensor:
+    - dp_id: 105
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 118
+      translation_key: battery_charging
+      device_class: enum
+      entity_category: diagnostic
+      options:
+        - not_charging
+        - charging
+        - charged
+      icons:
+        - mdi:battery
+        - mdi:power-plug-battery
+        - mdi:battery-check
   switch:
     - dp_id: 1
       translation_key: switch
