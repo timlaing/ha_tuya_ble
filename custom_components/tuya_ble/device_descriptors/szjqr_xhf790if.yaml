@@ -23,6 +23,11 @@ entities:
   button:
     - dp_id: 1
       translation_key: push
+      # DP 1 is a write-only trigger: the device only acts on a False -> True
+      # write and never reports it back to False, so toggling leaves the
+      # cached value at True and the next press sends False (a no-op). Write
+      # True every time, which is also what the Tuya app does.
+      press_value: true
       handlers:
         when: fingerbot.mode.in_push_mode
   number:
