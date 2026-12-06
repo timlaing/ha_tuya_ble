@@ -1,0 +1,126 @@
+# cspell:ignore Tisou KXDBLBQ uitkrhyc
+# Tisou KXDBLBQ-02 4-probe wireless meat thermometer (issue #243).
+# Cloud schema reported in the issue; all integer DPs have scale 0, step 1:
+#   1   battery_percentage      VALUE  %    0-100   battery
+#   2-5 temp_current[_2..4]     VALUE  °C   0-500   probe temperatures
+#   10-13 cook_temperature[_2..4] VALUE °C  0-500   probe target temperatures
+#   14  battery_state           ENUM  idle, charging, low_battery
+#   17  temp_unit_convert       ENUM  c, f
+#   24-27 countdown[_2..4]      VALUE  min  0-1440  countdowns
+# The reporter's working descriptor covered battery, probes, battery state and
+# probe targets. The unit select and countdown numbers use the same issue DP
+# list; their reads and writes still need physical-device verification. Probe
+# sensors follow a reported unit change from DP17, as other swtz descriptors do.
+# No 0.1 °C scaling is applied: the issue reports whole degrees for this model.
+category: swtz
+product_id: uitkrhyc
+device_name: Tisou KXDBLBQ-02 Wireless Meat Thermometer
+model_name: uitkrhyc
+manufacturer: Tisou
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 2
+      translation_key: probe_1_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      unit_dp_id: 17
+    - dp_id: 3
+      translation_key: probe_2_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      unit_dp_id: 17
+    - dp_id: 4
+      translation_key: probe_3_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      unit_dp_id: 17
+    - dp_id: 5
+      translation_key: probe_4_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      unit_dp_id: 17
+    - dp_id: 14
+      translation_key: battery_state
+      device_class: enum
+      entity_category: diagnostic
+      options:
+        - idle
+        - charging
+        - low_battery
+  number:
+    - dp_id: 10
+      name: Probe 1 target temperature
+      device_class: temperature
+      unit: °C
+      min_value: 0
+      max_value: 500
+      step: 1
+      mode: box
+    - dp_id: 11
+      name: Probe 2 target temperature
+      device_class: temperature
+      unit: °C
+      min_value: 0
+      max_value: 500
+      step: 1
+      mode: box
+    - dp_id: 12
+      name: Probe 3 target temperature
+      device_class: temperature
+      unit: °C
+      min_value: 0
+      max_value: 500
+      step: 1
+      mode: box
+    - dp_id: 13
+      name: Probe 4 target temperature
+      device_class: temperature
+      unit: °C
+      min_value: 0
+      max_value: 500
+      step: 1
+      mode: box
+    - dp_id: 24
+      name: Countdown 1
+      unit: min
+      min_value: 0
+      max_value: 1440
+      step: 1
+      mode: box
+    - dp_id: 25
+      name: Countdown 2
+      unit: min
+      min_value: 0
+      max_value: 1440
+      step: 1
+      mode: box
+    - dp_id: 26
+      name: Countdown 3
+      unit: min
+      min_value: 0
+      max_value: 1440
+      step: 1
+      mode: box
+    - dp_id: 27
+      name: Countdown 4
+      unit: min
+      min_value: 0
+      max_value: 1440
+      step: 1
+      mode: box
+  select:
+    - dp_id: 17
+      translation_key: temperature_unit
+      options:
+        - c
+        - f
