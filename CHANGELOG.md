@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning].
 
 - **Diagnostics are fully offline**: downloads no longer construct a cloud manager, refresh the schema or capture cloud info. They use the schema and cloud metadata captured at setup, reporting `stored`, `legacy` or `missing` as `schema_source`. No `cloud_device_id_mismatch` marker is emitted: stored cloud metadata withholds the cloud record's ID and `device_id` is the ID captured at setup, so there is no second ID to compare.
 
+- **Light colour temperature stays within the device scale**: lights declare their 2702–6535 K range, so Home Assistant no longer offers 2000–2700 K, and an out-of-range request is clamped instead of sending a negative value.
+- **Brightness changes work in colour mode**: changing only the brightness of a light in colour mode rewrites the V field of its colour data, keeping hue and saturation, instead of writing the white brightness data point that does not dim the colour.
+- **Light commands report failures**: turning a light on or off now waits for the device, so a Bluetooth failure reaches the service call as an error instead of being lost in a background task.
+- **Connection attempts are serialised per adapter**: devices behind different Bluetooth adapters or proxies no longer wait on each other's connection attempts.
+- **No error log when stopping during a connection**, and the first connection no longer sends a second, overlapping status request.
+- **Development setup**: `requirements-dev.txt` includes the runtime requirements, so the documented setup installs `tuya-mobile`.
+
 ## [2.10.0] - 2026-11-22
 
 This full release gathers the six 2.10.0 beta builds into one stable release. It adds Tuya BLE protocol v4 support with Security V2 login, broader device and descriptor coverage, on-demand connections, and lock, light, climate and event platforms. The experimental devices still need physical hardware validation on this integration; Security V2 and the newer protocol-4 firmware have not been confirmed on real hardware.

@@ -330,11 +330,11 @@ class TuyaBLEEntity(CoordinatorEntity["TuyaBLECoordinator"]):
         _LOGGER.debug("%s: sending data point %s = %s", self.device.address, key, value)
         self.hass.create_task(datapoint.set_value(value))
 
-    def send_multiple_dp_values(
+    def _prepare_dp_updates(
         self,
         updates: list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]],
-    ) -> None:
-        """Send multiple data point values to the device atomically."""
+    ) -> dict[int, bytes | bool | int | str]:
+        """Create any missing data points and return the batch to send."""
         dp_updates: dict[int, bytes | bool | int | str] = {}
         for key, dp_type, value in updates:
             self.device.datapoints.get_or_create(key, dp_type, value)
@@ -345,7 +345,25 @@ class TuyaBLEEntity(CoordinatorEntity["TuyaBLECoordinator"]):
             len(dp_updates),
             dp_updates,
         )
+        return dp_updates
+
+    def send_multiple_dp_values(
+        self,
+        updates: list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]],
+    ) -> None:
+        """Send multiple data point values to the device atomically."""
+        dp_updates = self._prepare_dp_updates(updates)
         self.hass.create_task(self.device.set_multiple_values(dp_updates))
+
+    async def async_send_multiple_dp_values(
+        self,
+        updates: list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]],
+    ) -> None:
+        """Send multiple data point values and wait for the device to take them.
+
+        Unlike `send_multiple_dp_values`, a BLE failure is raised to the caller.
+        """
+        await self.device.set_multiple_values(self._prepare_dp_updates(updates))
 
 
 class TuyaBLERestoreEntity(TuyaBLEEntity, RestoreEntity):

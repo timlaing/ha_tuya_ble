@@ -27,7 +27,7 @@ from .advertisement import (
     decode_fd50_identity_record,
     decode_tuya_ble_advertisement,
 )
-from .base import TuyaBLEDevice, global_connect_lock
+from .base import TuyaBLEDevice, connect_lock_for
 from .connection_cleanup import set_probe_cleanup_waiter
 from .const import (
     SUPPORTED_PROTOCOL_VERSIONS,
@@ -512,7 +512,7 @@ class _ProbeDevice(TuyaBLEDevice):
 
     async def _try_establish_connection(self) -> BleakClientWithServiceCache | None:
         """Connect without the regular retry logger exposing exception details."""
-        async with global_connect_lock:
+        async with connect_lock_for(self._ble_device):
             client = await establish_connection(
                 _ProbeClient,
                 self._ble_device,

@@ -802,6 +802,9 @@
     "invalid_fan_speed": {
       "message": "Unsupported cleaning mode {fan_speed}. Choose one of: {fan_speeds}."
     },
+    "light_command_failed": {
+      "message": "The light did not confirm the command. Check that it is powered and within Bluetooth range."
+    },
     "button_press_failed": {
       "message": "The device did not confirm the button press. Check the device before pressing again, as the press may already have been carried out."
     },

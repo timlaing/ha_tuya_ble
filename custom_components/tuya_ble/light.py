@@ -17,6 +17,7 @@ from homeassistant.components.light.const import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import color as color_util
 
@@ -28,7 +29,7 @@ from .devices import (
     TuyaBLEEntity,
     TuyaBLEProductInfo,
 )
-from .tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
+from .tuya_ble import BLE_CONNECTION_EXCEPTIONS, TuyaBLEDataPointType, TuyaBLEDevice
 from .util import remap_value
 
 
@@ -57,6 +58,13 @@ class TuyaBLECategoryLightMapping:
     products: dict[str, list[TuyaBLELightMapping]] | None = None
     mapping: list[TuyaBLELightMapping] | None = None
 
+
+# The colour temperature range the data point scale maps onto. Home Assistant
+# only reads the Kelvin limits, so they are derived from these and declared on
+# the entity; without them it offers its 2000 K default minimum, which lies
+# outside the device scale.
+_MIN_MIREDS = 153
+_MAX_MIREDS = 370
 
 # Tuya's standard `work_mode` table, the same template the descriptors take
 # their data point ids from: white, colour, scene, music.
@@ -155,8 +163,14 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
 
     entity_description: LightEntityDescription
 
-    _attr_min_mireds = 153
-    _attr_max_mireds = 370
+    _attr_min_mireds = _MIN_MIREDS
+    _attr_max_mireds = _MAX_MIREDS
+    _attr_min_color_temp_kelvin = color_util.color_temperature_mired_to_kelvin(
+        _MAX_MIREDS
+    )
+    _attr_max_color_temp_kelvin = color_util.color_temperature_mired_to_kelvin(
+        _MIN_MIREDS
+    )
 
     def __init__(
         self,
@@ -340,11 +354,21 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
             })
         return commands
 
-    def turn_on(self, **kwargs: Any) -> None:
-        """Turn on the light."""
-        if self._write_handler is not None:
-            self.hass.create_task(self.async_turn_on(**kwargs))
-            return
+    def _colour_to_keep(self, kwargs: dict[str, Any]) -> tuple[float, float] | None:
+        """Return the current colour when a call only changes its brightness."""
+        if (
+            ATTR_BRIGHTNESS not in kwargs
+            or ATTR_COLOR_TEMP_KELVIN in kwargs
+            or self._mapping.brightness_dp_in_color_mode
+            or self.color_mode != ColorMode.HS
+        ):
+            return None
+        return self.hs_color
+
+    def _turn_on_commands(
+        self, kwargs: dict[str, Any]
+    ) -> list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]]:
+        """Build the data point writes for a turn-on call."""
         commands: list[dict[str, Any]] = []
 
         if self._mapping.switch_dp_id != 0:
@@ -361,6 +385,12 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
         colour_requested = (
             ATTR_HS_COLOR in kwargs and self._mapping.color_data_dp_id != 0
         )
+        if not colour_requested and (hs_color := self._colour_to_keep(kwargs)):
+            # In colour mode the brightness is the V field of the colour data;
+            # the white brightness data point does not dim the colour, so keep
+            # the current hue and saturation and write the new brightness there.
+            kwargs = {**kwargs, ATTR_HS_COLOR: hs_color}
+            colour_requested = True
 
         if (
             not colour_requested
@@ -375,8 +405,14 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
                     "dp_type": mode_dp_type,
                     "value": mode_value,
                 })
-            mireds = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+            mireds = min(
+                max(
+                    color_util.color_temperature_kelvin_to_mired(
+                        kwargs[ATTR_COLOR_TEMP_KELVIN]
+                    ),
+                    self._attr_min_mireds,
+                ),
+                self._attr_max_mireds,
             )
             value = round(
                 remap_value(
@@ -412,33 +448,61 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
                 "value": value,
             })
 
-        if commands:
-            self.send_multiple_dp_values([
-                (command["dp_id"], command["dp_type"], command["value"])
-                for command in commands
-            ])
+        return [
+            (command["dp_id"], command["dp_type"], command["value"])
+            for command in commands
+        ]
+
+    def _turn_off_commands(
+        self,
+    ) -> list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]]:
+        """Build the data point writes for a turn-off call."""
+        if self._mapping.switch_dp_id == 0:
+            return []
+        return [(self._mapping.switch_dp_id, TuyaBLEDataPointType.DT_BOOL, False)]
+
+    def turn_on(self, **kwargs: Any) -> None:
+        """Turn on the light without waiting for the device."""
+        if self._write_handler is not None:
+            self.hass.create_task(self.async_turn_on(**kwargs))
+            return
+        if commands := self._turn_on_commands(kwargs):
+            self.send_multiple_dp_values(commands)
 
     def turn_off(self, **kwargs: Any) -> None:
-        """Turn off the light."""
+        """Turn off the light without waiting for the device."""
         if self._write_handler is not None:
             self.hass.create_task(self.async_turn_off(**kwargs))
             return
-        if self._mapping.switch_dp_id != 0:
-            self.send_multiple_dp_values([
-                (self._mapping.switch_dp_id, TuyaBLEDataPointType.DT_BOOL, False)
-            ])
+        if commands := self._turn_off_commands():
+            self.send_multiple_dp_values(commands)
+
+    async def _async_write(
+        self,
+        commands: list[tuple[int, TuyaBLEDataPointType, bytes | bool | int | str]],
+    ) -> None:
+        """Await a batch write so a BLE failure reaches the service caller."""
+        if not commands:
+            return
+        try:
+            await self.async_send_multiple_dp_values(commands)
+        except BLE_CONNECTION_EXCEPTIONS as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="light_command_failed",
+            ) from err
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Await descriptor writes so BLE failures reach the service caller."""
+        """Turn on the light and wait for the device to take the command."""
         if self._write_handler is None:
-            await super().async_turn_on(**kwargs)
+            await self._async_write(self._turn_on_commands(kwargs))
             return
         await self._write_handler(self.device, self._mapping, True, kwargs)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Await descriptor turn-off writes."""
+        """Turn off the light and wait for the device to take the command."""
         if self._write_handler is None:
-            await super().async_turn_off(**kwargs)
+            await self._async_write(self._turn_off_commands())
             return
         await self._write_handler(self.device, self._mapping, False, kwargs)
 
