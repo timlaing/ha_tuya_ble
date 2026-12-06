@@ -1,0 +1,39 @@
+# cspell:ignore zqeaw
+# Verified from the diagnostics attached to issue #233 (cloud schema
+# status_range/function, product_id zqeaw7pi, protocol 4.2). DP 1 is an
+# Integer with scale 1, so raw -200..600 is -20.0..60.0 °C; DPs 2 and 4 are
+# scale 0 percentages. DPs 23/24 appear in live values but have no schema
+# metadata, so no calibration entities are exposed.
+category: wsdcg
+product_id: zqeaw7pi
+device_name: TH05 Temperature Humidity Sensor
+model_name: zqeaw7pi
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      # The device reports in whichever unit DP 9 holds.
+      unit_dp_id: 9
+    - dp_id: 2
+      translation_key: humidity
+      device_class: humidity
+      unit: "%"
+      state_class: measurement
+    - dp_id: 4
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+  select:
+    # ENUM c / f, the only cloud `function`; disabled by default.
+    - dp_id: 9
+      translation_key: temperature_unit
+      options:
+        - °C
+        - °F
+      enabled_by_default: false
