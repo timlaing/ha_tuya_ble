@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import logging
 import time
 from typing import Any, cast
@@ -83,6 +83,14 @@ from .tuya_ble import (
 PROBE_MAX_CANDIDATES = 10
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class _ProbeBudget:
+    """Probes completed and progress total shared by all passes of one setup."""
+
+    total: int
+    completed: int = 0
 
 
 # Small workflow mixins keep independent HA form lifecycles out of this module.
@@ -601,10 +609,22 @@ class TuyaBLEConfigFlow(
         await async_setup_registry(self.hass)
         lock, claims = _probe_state(self.hass)
         async with lock:
-            count, candidates = await manager.get_probe_candidates(
+            _count, candidates = await manager.get_probe_candidates(
                 advertisement.uuid,
                 advertisement.product_id,
                 allow_advertised_uuid=True,
+            )
+            # The hinted count can omit fallback records; count the complete
+            # eligible set so progress never reports more probes than the total.
+            eligible = list(candidates)
+            budget = _ProbeBudget(
+                total=max(
+                    1,
+                    min(
+                        len(eligible) + int(claimed_credentials is not None),
+                        PROBE_MAX_CANDIDATES,
+                    ),
+                )
             )
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
@@ -616,18 +636,22 @@ class TuyaBLEConfigFlow(
                     advertisement,
                     iter((claimed_credentials,)),
                     claims,
-                    count,
+                    budget,
                 )
                 if result[0] is not None:
                     return result
                 claimed_error = result[2]
+                if budget.completed >= PROBE_MAX_CANDIDATES:
+                    return result
                 candidates = (
                     candidate
-                    for candidate in candidates
+                    for candidate in eligible
                     if candidate.device_id != claimed_credentials.device_id
                 )
+            else:
+                candidates = iter(eligible)
             result = await self._async_probe_candidates(
-                discovery_info, advertisement, candidates, claims, count
+                discovery_info, advertisement, candidates, claims, budget
             )
             if (
                 result[0] is None
@@ -643,18 +667,15 @@ class TuyaBLEConfigFlow(
         advertisement: TuyaBLEAdvertisementInfo,
         candidates: Iterator[TuyaBLEDeviceCredentials],
         claims: dict[str, ProbeClaim],
-        count: int,
+        budget: _ProbeBudget,
     ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
-        """Probe unclaimed candidates in order, up to the probe cap.
+        """Probe unclaimed candidates in order, within the shared probe budget.
 
-        The cap also bounds unverified-hint fallbacks queued after the count;
-        claimed and unmapped records do no BLE I/O, so they use no slot. Every
+        Claimed and unmapped records do no BLE I/O, so they use no slot. Every
         match is collected: two indistinguishable matches are not resolved by
         silently choosing one.
         """
         probe_failed = False
-        probed = 0
-        total = max(1, min(count, PROBE_MAX_CANDIDATES))
         matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
         for credentials in candidates:
             self._abort_if_flow_removed()
@@ -676,9 +697,9 @@ class TuyaBLEConfigFlow(
             elif outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
                 probe_failed = True
             if outcome is not None:
-                probed += 1
-                self._async_report_probe_progress(probed, total)
-                if probed >= PROBE_MAX_CANDIDATES:
+                budget.completed += 1
+                self._async_report_probe_progress(budget.completed, budget.total)
+                if budget.completed >= PROBE_MAX_CANDIDATES:
                     break
         if len(matches) > 1:
             return None, None, "ambiguous_cloud_identity"
