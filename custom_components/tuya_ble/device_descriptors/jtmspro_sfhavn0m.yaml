@@ -1,0 +1,106 @@
+# cspell:ignore sfhavn Gaurqiah
+# Issue 244: owner-supplied DP list for the K5-TY-BLE-PRO key lock box.
+# DP46/47/71 follow the C-014S layout: DP46 locks, DP47 reports the bolt and
+# DP71 is the sensitive raw unlock check captured during setup. Enum options,
+# ranges and types below are exactly the reported values, nothing inferred.
+category: jtmspro
+product_id: sfhavn0m
+device_name: K5-TY-BLE-PRO
+model_name: K5-TY-BLE-PRO
+manufacturer: Gaurqiah
+sensitive_dp_ids: [71]
+entities:
+  lock:
+    - dp_id: 47
+      translation_key: lock
+      dp_type: 1
+      manual_lock_dp_id: 46
+      unlock_dp_id: 71
+      open_dp_id: 71
+      door_dp_id: 40
+      handlers:
+        read: lock.state.reported_bolt
+        write: lock.command.manual_lock_or_raw_unlock
+        open: lock.command.timestamped_open
+  binary_sensor:
+    - dp_id: 47
+      translation_key: lock_motor_state
+      device_class: lock
+      entity_category: diagnostic
+      dp_type: 1
+  switch:
+    - dp_id: 33
+      translation_key: automatic_lock
+      icon: mdi:lock-clock
+      entity_category: config
+      dp_type: 1
+    - dp_id: 44
+      name: RTC lock
+      entity_category: config
+      dp_type: 1
+    - dp_id: 90
+      name: iBeacon switch
+      icon: mdi:bluetooth
+      entity_category: config
+      dp_type: 1
+  number:
+    - dp_id: 36
+      translation_key: auto_lock_time
+      icon: mdi:lock-clock
+      unit: s
+      min_value: 1
+      max_value: 1800
+      step: 1
+      entity_category: config
+      dp_type: 2
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      icon: mdi:volume-high
+      options: [mute, low, normal, high]
+      entity_category: config
+      dp_type: 4
+    - dp_id: 34
+      translation_key: unlock_switch
+      icon: mdi:shield-lock-outline
+      options: [single_unlock, finger_password, finger_card, password_card]
+      entity_category: config
+      dp_type: 4
+    - dp_id: 87
+      name: iBeacon scan mode
+      icon: mdi:bluetooth
+      options: [always, 5min, 10min, 20min, 40min, 60min, 90min, 120min]
+      entity_category: config
+      dp_type: 4
+    - dp_id: 88
+      name: RSSI sensitivity level
+      icon: mdi:wifi
+      options: [inactive, 90db, 80db, 70db, 60db, 50db, 40db, 30db, 20db]
+      entity_category: config
+      dp_type: 4
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options:
+        - wrong_finger
+        - wrong_password
+        - wrong_card
+        - wrong_face
+        - tongue_bad
+        - too_hot
+        - unclosed_time
+        - tongue_not_out
+        - pry
+        - key_in
+        - low_battery
+        - power_off
+        - shock
+        - defense
