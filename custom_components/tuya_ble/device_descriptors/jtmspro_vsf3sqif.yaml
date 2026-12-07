@@ -1,0 +1,99 @@
+# Issue 221 cloud schema only: no BLE report, unlock capture or physical test.
+# DP8 residual_electricity VALUE 0..100, scale 0, step 1, %, status only.
+# DP21 alarm_lock ENUM, 14 schema values, status only.
+# DP31 beep_volume ENUM, 4 schema values, function and status.
+# DP33 automatic_lock BOOL, function and status.
+# DP36 auto_lock_time VALUE 1..1800, scale 0, step 1, unit unspecified, function and status.
+# DP40 closed_opened ENUM, 3 schema values, status only.
+# DP44 rtc_lock BOOL, function and status.
+# DP46 manual_lock BOOL, function and status; expose the lock-only command as a button.
+# DP47 lock_motor_state BOOL, status only; no locked polarity is evidenced.
+# DP62/63 unlock_phone_remote/unlock_voice_remote VALUE 0..999, scale 0, step 1, status only.
+# DP71 ble_unlock_check RAW, function and status, sensitive; no validated unlock command.
+category: jtmspro
+product_id: vsf3sqif
+device_name: EC-LOCK
+model_name: EC-LOCK
+manufacturer: Biwibon
+sensitive_dp_ids: [71]
+entities:
+  lock: []
+  button:
+    - dp_id: 46
+      translation_key: manual_lock
+      dp_type: 1
+      press_value: true
+  binary_sensor:
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  switch:
+    - dp_id: 33
+      translation_key: automatic_lock
+      entity_category: config
+      dp_type: 1
+    - dp_id: 44
+      translation_key: rtc_lock
+      name: RTC lock
+      entity_category: config
+      dp_type: 1
+  number:
+    - dp_id: 36
+      translation_key: auto_lock_time
+      icon: mdi:lock-clock
+      min_value: 1
+      max_value: 1800
+      step: 1
+      entity_category: config
+      dp_type: 2
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      icon: mdi:volume-high
+      options: [mute, low, normal, high]
+      entity_category: config
+      dp_type: 4
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options:
+        - wrong_finger
+        - wrong_password
+        - wrong_card
+        - wrong_face
+        - tongue_bad
+        - too_hot
+        - unclosed_time
+        - tongue_not_out
+        - pry
+        - key_in
+        - low_battery
+        - power_off
+        - shock
+        - defense
+      entity_category: diagnostic
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      options: [unknown, open, closed]
+      entity_category: diagnostic
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      suggested_display_precision: 0
+      entity_category: diagnostic
+    - dp_id: 63
+      translation_key: unlock_voice_remote
+      icon: mdi:microphone
+      suggested_display_precision: 0
+      entity_category: diagnostic

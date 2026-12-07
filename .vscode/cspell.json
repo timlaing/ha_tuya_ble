@@ -22,6 +22,7 @@
   "ignorePaths": ["node_modules", "__pycache__", ".mypy_cache", ".opencode"],
   "ignoreWords": [
     "Athenas",
+    "Biwibon",
     "BSTUOKEY",
     "ewof",
     "fibxtph",
@@ -198,6 +199,7 @@
     "vaxy",
     "VESKA",
     "vfsp",
+    "vsf3sqif",
     "vmdizama",
     "vllfabvs",
     "vlwf",
