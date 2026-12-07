@@ -797,6 +797,27 @@ async def test_hint_and_fallback_records_share_progress_total(
     assert placeholders == [{"done": "1"}, {"done": "2"}, {"done": "3"}]
 
 
+async def test_probe_number_is_published_before_the_probe(hass: HomeAssistant) -> None:
+    """The active credential number is visible while the BLE probe runs."""
+    flow, discovery = _flow(
+        hass, [make_credentials(uuid="other-1", device_id="device-1")]
+    )
+    seen: list[dict[str, str]] = []
+
+    async def record_probe(*_args: Any) -> ProbeOutcome:
+        assert flow._probe_progress_placeholders is not None
+        seen.append(dict(flow._probe_progress_placeholders))
+        return ProbeOutcome.REJECTED
+
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        side_effect=record_probe,
+    ):
+        await _setup(flow, discovery)
+    assert seen
+    assert all(placeholders == {"done": "1"} for placeholders in seen)
+
+
 async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
     """A frontend refresh while probing shows the current probe text."""
     flow = build_flow(hass)

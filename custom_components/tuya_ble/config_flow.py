@@ -665,10 +665,14 @@ class TuyaBLEConfigFlow(
         """
         probe_failed = False
         matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
+        reported = 0
         for credentials in candidates:
             self._abort_if_flow_removed()
             if credentials.device_id in claims:
                 continue
+            # Publish the credential being tried while its BLE probe runs.
+            reported = budget.completed + 1
+            self._async_report_probe_progress(reported)
             outcome, pairing_uuid = await self._async_try_probe_cloud_candidate(
                 discovery_info, advertisement, credentials
             )
@@ -686,9 +690,11 @@ class TuyaBLEConfigFlow(
                 probe_failed = True
             if outcome is not None:
                 budget.completed += 1
-                self._async_report_probe_progress(budget.completed)
                 if budget.completed >= PROBE_MAX_CANDIDATES:
                     break
+        if budget.completed and reported != budget.completed:
+            # The last candidate did no BLE I/O (e.g. unmapped): correct the count.
+            self._async_report_probe_progress(budget.completed)
         if len(matches) > 1:
             return None, None, "ambiguous_cloud_identity"
         if matches:
