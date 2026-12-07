@@ -60,16 +60,22 @@ class _ReplacingStatusDevice(StatusRecordingDevice):
         self.coordinator: TuyaBLECoordinator | None = None
         self.first_request = True
         self.replacement_started = asyncio.Event()
+        self.original_task: asyncio.Task[None] | None = None
+        self.replacement_task: asyncio.Task[None] | None = None
 
     async def update(self) -> None:
         """Open the link on the first request, then stay in flight."""
         self.status_requests.append(1)
+        # Yield so `async_create_task` stores this task before the callback
+        # below cancels it and starts a replacement.
+        await asyncio.sleep(0)
         if self.first_request:
             self.first_request = False
             assert self.coordinator is not None
-            # The connected callback cancels this task and starts a replacement.
+            self.original_task = asyncio.current_task()
             self.coordinator._async_handle_connect()
             await asyncio.Event().wait()
+        self.replacement_task = asyncio.current_task()
         self.replacement_started.set()
         await asyncio.Event().wait()
 
@@ -256,12 +262,14 @@ async def test_refresh_follows_a_replacement_started_by_connect(
 
     assert device.replacement_started.is_set()
     assert device.status_requests == [1, 1]
+    assert device.original_task is not None and device.original_task.cancelled()
     assert f"{ADDRESS}: Refresh timed out after 0.05 seconds" in caplog.text
     replacement = coordinator._status_task
-    assert replacement is not None
+    assert replacement is not None and replacement is device.replacement_task
     await coordinator.async_shutdown()
     with pytest.raises(asyncio.CancelledError):
         await replacement
+    assert replacement.cancelled()
 
 
 async def test_failed_refresh_keeps_data_and_availability(
