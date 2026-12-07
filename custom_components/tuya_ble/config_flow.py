@@ -626,7 +626,7 @@ class TuyaBLEConfigFlow(
                 total=max(
                     1,
                     min(
-                        len(eligible)
+                        self._probeable_count(eligible, claims)
                         + self._claimed_probe_slots(claimed_credentials, claims),
                         PROBE_MAX_CANDIDATES,
                     ),
@@ -663,6 +663,30 @@ class TuyaBLEConfigFlow(
             ):
                 return None, None, claimed_error
             return result
+
+    def _probeable_count(
+        self,
+        candidates: list[TuyaBLEDeviceCredentials],
+        claims: dict[str, ProbeClaim],
+    ) -> int:
+        """Count records that can actually be probed, matching the cap's slots.
+
+        Records held by another flow are skipped, and records without mapped
+        data points do no BLE I/O, so neither may inflate the progress total.
+        """
+        count = 0
+        for candidate in candidates:
+            if candidate.device_id in claims:
+                continue
+            try:
+                mapped = get_mapped_dp_ids(candidate.category, candidate.product_id)
+            except Exception:  # pylint: disable=broad-exception-caught
+                # The probe isolates this record and counts its attempt.
+                count += 1
+                continue
+            if mapped:
+                count += 1
+        return count
 
     def _claimed_probe_slots(
         self,

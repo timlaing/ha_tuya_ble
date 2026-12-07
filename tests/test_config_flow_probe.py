@@ -740,6 +740,38 @@ async def test_claimed_record_held_elsewhere_is_not_in_progress_total(
     assert fractions == [1.0]
 
 
+async def test_held_and_unmapped_fallbacks_are_not_in_progress_total(
+    hass: HomeAssistant,
+) -> None:
+    """Fallbacks that cannot be probed do not inflate the progress total."""
+    mapped = {"category": "wk", "product_id": "nhj2j7su"}
+    flow, discovery = _flow(
+        hass,
+        [
+            make_credentials(uuid="other-1", device_id="device-1", **mapped),
+            make_credentials(uuid="other-2", device_id="device-2", **mapped),
+            make_credentials(
+                uuid="other-3", device_id="device-3", category="wk", product_id="nope"
+            ),
+        ],
+    )
+    claims = _probe_state(hass)[1]
+    claims["device-2"] = (object(), discovery.address, time.monotonic() + 60)
+    fractions: list[float] = []
+    with (
+        patch.object(flow, "async_update_progress", side_effect=fractions.append),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
+        ),
+    ):
+        result, error = await _setup(flow, discovery, None)
+    assert result is None
+    assert error == "device_not_registered"
+    assert fractions == [1.0]
+
+
 async def test_hint_and_fallback_records_share_progress_total(
     hass: HomeAssistant,
 ) -> None:

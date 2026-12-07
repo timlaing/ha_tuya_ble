@@ -291,7 +291,13 @@ async def test_candidate_setup_error_advances_to_next_credentials(
         ),
         patch(
             "custom_components.tuya_ble.config_flow.get_mapped_dp_ids",
-            side_effect=[ValueError("private-candidate-failure"), frozenset({1})],
+            # Two passes: the progress-total count, then the probe itself.
+            side_effect=[
+                ValueError("private-candidate-failure"),
+                frozenset({1}),
+                ValueError("private-candidate-failure"),
+                frozenset({1}),
+            ],
         ),
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
