@@ -1,0 +1,211 @@
+"""Unit tests for requested refreshes of the Tuya BLE data coordinator."""
+# pylint: disable=protected-access
+# The tests deliberately set up device/coordinator internals as test setup
+# state, which is sanctioned by the project's test conventions.
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import cast
+from unittest.mock import patch
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityDescription
+import pytest
+
+from custom_components.tuya_ble.coordinator import TuyaBLECoordinator
+from custom_components.tuya_ble.entity import TuyaBLEEntity
+from tests.conftest import StatusRecordingDevice, make_product_info
+from tests.test_coordinator import (
+    ADDRESS,
+    _FailingStatusDevice,
+    _make_coord,
+    _make_on_demand_coord,
+    _PendingStatusDevice,
+    _start_on_demand,
+)
+
+# Requested refreshes: `homeassistant.update_entity` reaches the coordinator
+# through `CoordinatorEntity.async_update`, which calls `async_request_refresh`.
+
+REFRESH_TIMEOUT = "custom_components.tuya_ble.coordinator.STATUS_REFRESH_TIMEOUT"
+
+
+def _make_entity(
+    hass: HomeAssistant, coordinator: TuyaBLECoordinator, key: str = "test"
+) -> TuyaBLEEntity:
+    """Build a coordinator entity, as the platforms do."""
+    return TuyaBLEEntity(
+        hass,
+        coordinator,
+        coordinator.device,
+        make_product_info(),
+        EntityDescription(key=key),
+    )
+
+
+async def test_refresh_requests_status_from_an_on_demand_device(
+    hass: HomeAssistant,
+) -> None:
+    """A requested refresh connects an idle, advertising device for its status."""
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator)
+
+    await coordinator.async_refresh()
+
+    assert device.status_requests == [1]
+    assert coordinator.last_update_success is True
+    await coordinator.async_shutdown()
+
+
+async def test_refresh_requests_status_from_a_kept_connection(
+    hass: HomeAssistant,
+) -> None:
+    """A device with a held-open link also answers a requested refresh."""
+    coordinator, device = _make_coord(hass)
+    assert device.keep_connection is True
+
+    await coordinator.async_refresh()
+
+    assert cast(StatusRecordingDevice, device).status_requests == [1]
+    assert coordinator.last_update_success is True
+    await coordinator.async_shutdown()
+
+
+async def test_refresh_is_skipped_while_the_device_is_absent(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No connection is attempted for a device that is not advertising."""
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator, present=False)
+    caplog.set_level(logging.DEBUG)
+
+    await coordinator.async_refresh()
+
+    assert not device.status_requests
+    assert coordinator.last_update_success is True
+    assert f"{ADDRESS}: Refresh skipped, device not advertising" in caplog.text
+    await coordinator.async_shutdown()
+
+
+async def test_refresh_proceeds_while_linked_without_an_advertisement(
+    hass: HomeAssistant,
+) -> None:
+    """An open link is reachable even if advertisements have stopped."""
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator, present=False)
+    coordinator._linked = True
+
+    await coordinator.async_refresh()
+
+    assert device.status_requests == [1]
+    await coordinator.async_shutdown()
+
+
+async def test_refresh_joins_a_status_request_in_flight(hass: HomeAssistant) -> None:
+    """A refresh does not cancel or duplicate a request that is still pending."""
+    coordinator, device = _make_on_demand_coord(hass, _PendingStatusDevice)
+    _start_on_demand(coordinator)
+    coordinator._async_request_status()
+    pending = coordinator._status_task
+    assert pending is not None
+
+    with patch(REFRESH_TIMEOUT, 0.01):
+        await coordinator.async_refresh()
+
+    assert coordinator._status_task is pending
+    assert not pending.done()
+    assert device.status_requests == []
+    await coordinator.async_shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+
+async def test_refresh_timeout_leaves_the_request_running(hass: HomeAssistant) -> None:
+    """A device that is slow to answer ends the wait, not the request."""
+    coordinator, _ = _make_on_demand_coord(hass, _PendingStatusDevice)
+    _start_on_demand(coordinator)
+
+    with patch(REFRESH_TIMEOUT, 0.01):
+        await coordinator.async_refresh()
+
+    pending = coordinator._status_task
+    assert pending is not None
+    assert not pending.done()
+    assert coordinator.last_update_success is True
+    await coordinator.async_shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+
+async def test_failed_refresh_keeps_data_and_availability(hass: HomeAssistant) -> None:
+    """A dropped BLE link during a refresh does not blank the entities."""
+    coordinator, device = _make_on_demand_coord(hass, _FailingStatusDevice)
+    _start_on_demand(coordinator)
+    coordinator._async_handle_connect()
+    await hass.async_block_till_done()
+    coordinator.async_set_updated_data({"kept": 1})
+    entity = _make_entity(hass, coordinator)
+    device.status_requests.clear()
+    coordinator._async_handle_disconnect()
+
+    await coordinator.async_refresh()
+
+    assert device.status_requests == [1]
+    assert coordinator.last_update_success is True
+    assert coordinator.data == {"kept": 1}
+    assert entity.available is True
+    await coordinator.async_shutdown()
+
+
+async def test_update_entity_does_not_make_the_entity_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """`homeassistant.update_entity` asks for a status and keeps availability.
+
+    The coordinator used to have no update method, so the request raised
+    NotImplementedError and marked the whole device unavailable.
+    """
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator)
+    coordinator._reached = True
+    entity = _make_entity(hass, coordinator)
+    assert entity.available is True
+
+    await entity.async_update()
+
+    assert device.status_requests == [1]
+    assert coordinator.last_update_success is True
+    assert entity.available is True
+    await coordinator.async_shutdown()
+
+
+async def test_update_entity_on_several_entities_requests_status_once(
+    hass: HomeAssistant,
+) -> None:
+    """Entities of one device share a single connection for a refresh."""
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator)
+    entities = [_make_entity(hass, coordinator, f"entity_{i}") for i in range(4)]
+
+    await asyncio.gather(*(entity.async_update() for entity in entities))
+
+    assert device.status_requests == [1]
+    await coordinator.async_shutdown()
+
+
+async def test_refresh_after_a_report_returns_the_pushed_data(
+    hass: HomeAssistant,
+) -> None:
+    """A refresh keeps the data a device report has already stored."""
+    coordinator, _ = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator)
+    coordinator._async_handle_update([])
+    await hass.async_block_till_done()
+    coordinator.async_set_updated_data({"report": 1})
+
+    await coordinator.async_refresh()
+
+    assert coordinator.data == {"report": 1}
+    await coordinator.async_shutdown()

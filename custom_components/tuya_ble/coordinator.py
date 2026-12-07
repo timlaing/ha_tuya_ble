@@ -19,6 +19,7 @@ from .const import (
     DOMAIN,
     FINGERBOT_BUTTON_EVENT,
     SET_DISCONNECTED_DELAY,
+    STATUS_REFRESH_TIMEOUT,
 )
 from .device_registry import get_mapped_dp_ids, get_registry
 from .entity import get_device_product_info
@@ -58,6 +59,27 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device.register_connected_callback(self._async_handle_connect)
         device.register_callback(self._async_handle_update)
         device.register_disconnected_callback(self._async_handle_disconnect)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Refresh the device on request, e.g. `homeassistant.update_entity`.
+
+        The coordinator has no update interval: data arrives as the device
+        pushes it. A requested refresh asks the device for its full status.
+        On demand, `device.update()` opens the link, and the idle timer closes
+        it again. A device that is out of range is skipped, and a failed
+        request keeps the current data, so availability stays decided by
+        `connected` and a missed manual refresh does not blank the entities.
+        """
+        address = self.device.address
+        if not self.device.keep_connection and not (self._linked or self._present):
+            _LOGGER.debug("%s: Refresh skipped, device not advertising", address)
+            return self.data if self.data is not None else {}
+        if self._status_task is None or self._status_task.done():
+            self._async_request_status()
+        task = self._status_task
+        assert task is not None  # set by `_async_request_status`
+        await asyncio.wait({task}, timeout=STATUS_REFRESH_TIMEOUT)
+        return self.data if self.data is not None else {}
 
     async def async_shutdown(self) -> None:
         """Cancel any pending disconnect timer or status request on teardown."""
