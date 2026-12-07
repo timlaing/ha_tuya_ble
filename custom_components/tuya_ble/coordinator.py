@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.components import bluetooth
@@ -19,6 +20,7 @@ from .const import (
     DOMAIN,
     FINGERBOT_BUTTON_EVENT,
     SET_DISCONNECTED_DELAY,
+    STATUS_REFRESH_TIMEOUT,
 )
 from .device_registry import get_mapped_dp_ids, get_registry
 from .entity import get_device_product_info
@@ -58,6 +60,83 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device.register_connected_callback(self._async_handle_connect)
         device.register_callback(self._async_handle_update)
         device.register_disconnected_callback(self._async_handle_disconnect)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Refresh the device on request, e.g. `homeassistant.update_entity`.
+
+        The coordinator has no update interval: data arrives as the device
+        pushes it. A requested refresh asks the device for its full status.
+        On demand, `device.update()` opens the link, and the idle timer closes
+        it again. A device that is out of range is skipped, and a failed
+        request keeps the current data, so availability stays decided by
+        `connected` and a missed manual refresh does not blank the entities.
+        """
+        if not self._refreshable():
+            _LOGGER.debug(
+                "%s: Refresh skipped, device not advertising", self.device.address
+            )
+            return self._current_data()
+        await self._await_status_refresh()
+        return self._current_data()
+
+    def _current_data(self) -> dict[str, Any]:
+        """Return the coordinator data, using an empty dict before any report."""
+        return self.data if self.data is not None else {}
+
+    def _refreshable(self) -> bool:
+        """Return whether a requested refresh can reach the device."""
+        return self.device.keep_connection or self._linked or self._present
+
+    async def _await_status_refresh(self) -> None:
+        """Wait for the status request, following any connect-time replacement."""
+        deadline = time.monotonic() + STATUS_REFRESH_TIMEOUT
+        while True:
+            self._ensure_status_request()
+            task = self._status_task
+            assert task is not None  # set by `_async_request_status`
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._log_refresh_timeout()
+                return
+            done, _ = await asyncio.wait({task}, timeout=remaining)
+            if not done:
+                self._log_refresh_timeout()
+                return
+            if task.cancelled():
+                if self._status_was_replaced(task):
+                    continue
+                _LOGGER.warning("%s: Refresh cancelled", self.device.address)
+                return
+            self._log_status_failure(task)
+            return
+
+    def _ensure_status_request(self) -> None:
+        """Start a status request unless one is already in flight."""
+        if self._status_task is None or self._status_task.done():
+            self._async_request_status()
+
+    def _status_was_replaced(self, task: asyncio.Task[None]) -> bool:
+        """Return whether a connect callback replaced this status task."""
+        replacement = self._status_task
+        return replacement is not None and replacement is not task
+
+    def _log_refresh_timeout(self) -> None:
+        """Report a refresh that did not finish within its budget."""
+        _LOGGER.warning(
+            "%s: Refresh timed out after %s seconds",
+            self.device.address,
+            STATUS_REFRESH_TIMEOUT,
+        )
+
+    def _log_status_failure(self, task: asyncio.Task[None]) -> None:
+        """Report a finished status request that failed."""
+        if (error := task.exception()) is not None:
+            _LOGGER.warning(
+                "%s: Refresh failed: %s: %s",
+                self.device.address,
+                type(error).__name__,
+                error,
+            )
 
     async def async_shutdown(self) -> None:
         """Cancel any pending disconnect timer or status request on teardown."""
