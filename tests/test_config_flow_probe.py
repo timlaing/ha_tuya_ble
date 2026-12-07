@@ -561,7 +561,7 @@ async def test_claimed_exact_rejection_still_probes_fallback_candidate(
 async def test_candidate_cap_reports_probe_progress(
     hass: HomeAssistant, candidates: int
 ) -> None:
-    """Each probe reports X/Y against the eligible count, capped at the cap."""
+    """Each probe reports its attempt number, capped at the cap."""
     total = min(candidates, PROBE_MAX_CANDIDATES)
     flow, discovery = _flow(
         hass,
@@ -570,7 +570,6 @@ async def test_candidate_cap_reports_probe_progress(
             for index in range(candidates)
         ],
     )
-    fractions: list[float] = []
     placeholders: list[dict[str, str]] = []
 
     def record_refresh() -> None:
@@ -578,7 +577,7 @@ async def test_candidate_cap_reports_probe_progress(
         placeholders.append(dict(flow._probe_progress_placeholders))
 
     with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
+        patch.object(flow, "async_update_progress") as update_progress,
         patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
@@ -592,11 +591,8 @@ async def test_candidate_cap_reports_probe_progress(
     assert list(
         dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
     ) == [f"device-{index}" for index in range(total)]
-    assert fractions == [(index + 1) / total for index in range(total)]
-    assert placeholders == [
-        {"done": str(index + 1), "total": str(total)} for index in range(total)
-    ]
-    assert placeholders[1] == {"done": "2", "total": str(total)}
+    update_progress.assert_not_called()
+    assert placeholders == [{"done": str(index + 1)} for index in range(total)]
     assert flow._probe_progress_action == "testing_credentials"
 
 
@@ -630,7 +626,6 @@ async def test_claimed_probe_shares_budget_with_fallbacks(
     )
     flow, discovery = _flow(hass, [])
     flow._manager = cast(Any, real_cloud_manager(hass, records))
-    fractions: list[float] = []
     placeholders: list[dict[str, str]] = []
 
     def record_refresh() -> None:
@@ -638,7 +633,6 @@ async def test_claimed_probe_shares_budget_with_fallbacks(
         placeholders.append(dict(flow._probe_progress_placeholders))
 
     with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
         patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
@@ -656,12 +650,8 @@ async def test_claimed_probe_shares_budget_with_fallbacks(
     assert probed_ids == [claimed.device_id] + [
         f"device-{index}" for index in range(PROBE_MAX_CANDIDATES - 1)
     ]
-    assert fractions == [
-        (index + 1) / PROBE_MAX_CANDIDATES for index in range(PROBE_MAX_CANDIDATES)
-    ]
     assert placeholders == [
-        {"done": str(index + 1), "total": str(PROBE_MAX_CANDIDATES)}
-        for index in range(PROBE_MAX_CANDIDATES)
+        {"done": str(index + 1)} for index in range(PROBE_MAX_CANDIDATES)
     ]
 
 
@@ -688,10 +678,8 @@ async def test_claimed_probe_can_exhaust_shared_budget(hass: HomeAssistant) -> N
     ]
     flow, discovery = _flow(hass, [])
     flow._manager = cast(Any, real_cloud_manager(hass, records))
-    fractions: list[float] = []
     with (
         patch("custom_components.tuya_ble.config_flow.PROBE_MAX_CANDIDATES", 1),
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
         patch(
             "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
             new_callable=AsyncMock,
@@ -704,14 +692,13 @@ async def test_claimed_probe_can_exhaust_shared_budget(hass: HomeAssistant) -> N
     assert list(
         dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
     ) == [claimed.device_id]
-    assert fractions == [1.0]
-    assert flow._probe_progress_placeholders == {"done": "1", "total": "1"}
+    assert flow._probe_progress_placeholders == {"done": "1"}
 
 
-async def test_claimed_record_held_elsewhere_is_not_in_progress_total(
+async def test_claimed_record_held_elsewhere_takes_no_probe_slot(
     hass: HomeAssistant,
 ) -> None:
-    """A claimed record that another flow holds takes no probe slot."""
+    """A claimed record that another flow holds is not probed."""
     claimed = make_credentials(
         uuid="1234567890abcdef", device_id="claimed-device", product_id="prod"
     )
@@ -725,25 +712,21 @@ async def test_claimed_record_held_elsewhere_is_not_in_progress_total(
     manager.credentials = claimed
     claims = _probe_state(hass)[1]
     claims[claimed.device_id] = (object(), discovery.address, time.monotonic() + 60)
-    fractions: list[float] = []
-    with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
-        patch(
-            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
-            new_callable=AsyncMock,
-            return_value=ProbeOutcome.REJECTED,
-        ),
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        return_value=ProbeOutcome.REJECTED,
     ):
         result, error = await _setup(flow, discovery)
     assert result is None
     assert error == "device_not_registered"
-    assert fractions == [1.0]
+    assert flow._probe_progress_placeholders == {"done": "1"}
 
 
-async def test_held_and_unmapped_fallbacks_are_not_in_progress_total(
+async def test_held_and_unmapped_fallbacks_are_not_probed(
     hass: HomeAssistant,
 ) -> None:
-    """Fallbacks that cannot be probed do not inflate the progress total."""
+    """Fallbacks held by another flow or without mapped DPs do no BLE I/O."""
     mapped = {"category": "wk", "product_id": "nhj2j7su"}
     flow, discovery = _flow(
         hass,
@@ -757,19 +740,18 @@ async def test_held_and_unmapped_fallbacks_are_not_in_progress_total(
     )
     claims = _probe_state(hass)[1]
     claims["device-2"] = (object(), discovery.address, time.monotonic() + 60)
-    fractions: list[float] = []
-    with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
-        patch(
-            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
-            new_callable=AsyncMock,
-            return_value=ProbeOutcome.REJECTED,
-        ),
-    ):
+    with patch(
+        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+        new_callable=AsyncMock,
+        return_value=ProbeOutcome.REJECTED,
+    ) as probe:
         result, error = await _setup(flow, discovery, None)
     assert result is None
     assert error == "device_not_registered"
-    assert fractions == [1.0]
+    assert list(
+        dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
+    ) == ["device-1"]
+    assert flow._probe_progress_placeholders == {"done": "1"}
 
 
 async def test_hint_and_fallback_records_share_progress_total(
@@ -785,7 +767,6 @@ async def test_hint_and_fallback_records_share_progress_total(
     flow, discovery = _flow(hass, [])
     manager = real_cloud_manager(hass, records)
     flow._manager = cast(Any, manager)
-    fractions: list[float] = []
     placeholders: list[dict[str, str]] = []
 
     def record_refresh() -> None:
@@ -793,7 +774,6 @@ async def test_hint_and_fallback_records_share_progress_total(
         placeholders.append(dict(flow._probe_progress_placeholders))
 
     with (
-        patch.object(flow, "async_update_progress", side_effect=fractions.append),
         patch.object(flow, "async_notify_flow_changed", side_effect=record_refresh),
         patch.object(
             manager,
@@ -814,28 +794,23 @@ async def test_hint_and_fallback_records_share_progress_total(
     assert list(
         dict.fromkeys(call.args[2].device_id for call in probe.await_args_list)
     ) == ["hint-device", "fallback-1", "fallback-2"]
-    assert fractions == [1 / 3, 2 / 3, 1.0]
-    assert placeholders == [
-        {"done": "1", "total": "3"},
-        {"done": "2", "total": "3"},
-        {"done": "3", "total": "3"},
-    ]
+    assert placeholders == [{"done": "1"}, {"done": "2"}, {"done": "3"}]
 
 
 async def test_probe_step_reuses_latest_progress_action(hass: HomeAssistant) -> None:
-    """A frontend refresh while probing shows the current X/Y progress text."""
+    """A frontend refresh while probing shows the current probe text."""
     flow = build_flow(hass)
     task = hass.async_create_task(asyncio.sleep(0.01))
     flow._probe_task = cast(Any, task)
     flow._probe_progress_action = "testing_credentials"
-    flow._probe_progress_placeholders = {"done": "2", "total": "3"}
+    flow._probe_progress_placeholders = {"done": "2"}
     try:
         progress = await flow.async_step_probe()
     finally:
         await task
     assert progress["type"] == FlowResultType.SHOW_PROGRESS
     assert progress["progress_action"] == "testing_credentials"
-    assert progress["description_placeholders"] == {"done": "2", "total": "3"}
+    assert progress["description_placeholders"] == {"done": "2"}
 
 
 async def test_first_candidate_rejected_then_second_matches(

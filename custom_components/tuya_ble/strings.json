@@ -56,7 +56,7 @@
     "flow_title": "{name}",
     "progress": {
       "fetch_mobile": "Retrieving this device's Bluetooth key and information...",
-      "testing_credentials": "Testing device credentials {done}/{total}...",
+      "testing_credentials": "Probing device credentials: trying credential {done}...",
       "verify_device": "Checking that Home Assistant can connect to the device over Bluetooth..."
     },
     "step": {

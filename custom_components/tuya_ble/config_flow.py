@@ -87,9 +87,8 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class _ProbeBudget:
-    """Probes completed and progress total shared by all passes of one setup."""
+    """Probes completed across all passes of one setup."""
 
-    total: int
     completed: int = 0
 
 
@@ -614,24 +613,12 @@ class TuyaBLEConfigFlow(
                 advertisement.product_id,
                 allow_advertised_uuid=True,
             )
-            # The hinted count can omit fallback records, so the progress total
-            # comes from the eligible records themselves. They are all
-            # materialised: records skipped for claims or missing data points
-            # take no probe slot, so no fixed bound can safely cut the iterator.
-            eligible = list(candidates)
+            # The iterator is consumed lazily: the status text reports each
+            # probe as it happens, so no progress total is needed.
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
                     claims.pop(device_id, None)
-            budget = _ProbeBudget(
-                total=max(
-                    1,
-                    min(
-                        self._probeable_count(eligible, claims)
-                        + self._claimed_probe_slots(claimed_credentials, claims),
-                        PROBE_MAX_CANDIDATES,
-                    ),
-                )
-            )
+            budget = _ProbeBudget()
             claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
@@ -648,11 +635,9 @@ class TuyaBLEConfigFlow(
                     return result
                 candidates = (
                     candidate
-                    for candidate in eligible
+                    for candidate in candidates
                     if candidate.device_id != claimed_credentials.device_id
                 )
-            else:
-                candidates = iter(eligible)
             result = await self._async_probe_candidates(
                 discovery_info, advertisement, candidates, claims, budget
             )
@@ -663,48 +648,6 @@ class TuyaBLEConfigFlow(
             ):
                 return None, None, claimed_error
             return result
-
-    def _probeable_count(
-        self,
-        candidates: list[TuyaBLEDeviceCredentials],
-        claims: dict[str, ProbeClaim],
-    ) -> int:
-        """Count records that can actually be probed, matching the cap's slots.
-
-        Records held by another flow are skipped, and records without mapped
-        data points do no BLE I/O, so neither may inflate the progress total.
-        """
-        count = 0
-        for candidate in candidates:
-            if candidate.device_id in claims:
-                continue
-            try:
-                mapped = get_mapped_dp_ids(candidate.category, candidate.product_id)
-            except Exception:  # pylint: disable=broad-exception-caught
-                # The probe isolates this record and counts its attempt.
-                count += 1
-                continue
-            if mapped:
-                count += 1
-        return count
-
-    def _claimed_probe_slots(
-        self,
-        claimed: TuyaBLEDeviceCredentials | None,
-        claims: dict[str, ProbeClaim],
-    ) -> int:
-        """Return how many probe slots an explicit claimed record will take.
-
-        A claimed record already held by another flow, or one without mapped
-        data points, does no BLE I/O.
-        """
-        if (
-            claimed is None
-            or claimed.device_id in claims
-            or not get_mapped_dp_ids(claimed.category, claimed.product_id)
-        ):
-            return 0
-        return 1
 
     async def _async_probe_candidates(
         self,
@@ -743,7 +686,7 @@ class TuyaBLEConfigFlow(
                 probe_failed = True
             if outcome is not None:
                 budget.completed += 1
-                self._async_report_probe_progress(budget.completed, budget.total)
+                self._async_report_probe_progress(budget.completed)
                 if budget.completed >= PROBE_MAX_CANDIDATES:
                     break
         if len(matches) > 1:
@@ -764,14 +707,10 @@ class TuyaBLEConfigFlow(
         )
 
     @callback
-    def _async_report_probe_progress(self, done: int, total: int) -> None:
-        """Publish the credential probes completed out of the eligible total."""
+    def _async_report_probe_progress(self, done: int) -> None:
+        """Publish the credential probe now being attempted."""
         self._probe_progress_action = "testing_credentials"
-        self._probe_progress_placeholders = {
-            "done": str(done),
-            "total": str(total),
-        }
-        self.async_update_progress(done / total)
+        self._probe_progress_placeholders = {"done": str(done)}
         self.async_notify_flow_changed()
 
     async def _async_try_probe_cloud_candidate(
