@@ -677,21 +677,14 @@ class TuyaBLEConfigFlow(
                 discovery_info, advertisement, credentials
             )
             self._abort_if_flow_removed()
-            if outcome == ProbeOutcome.MATCHED and pairing_uuid is not None:
-                matches.append((
-                    replace(
-                        credentials,
-                        connection_profile=self._verified_profile,
-                        security_mode=self._verified_security_mode,
-                    ),
-                    pairing_uuid,
-                ))
-            elif outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
-                probe_failed = True
+            match, failed = self._probe_result(credentials, outcome, pairing_uuid)
+            if match is not None:
+                matches.append(match)
+            probe_failed = probe_failed or failed
             if outcome is not None:
                 budget.completed += 1
-                if budget.completed >= PROBE_MAX_CANDIDATES:
-                    break
+            if budget.completed >= PROBE_MAX_CANDIDATES:
+                break
         if budget.completed and reported != budget.completed:
             # The last candidate did no BLE I/O (e.g. unmapped): correct the count.
             self._async_report_probe_progress(budget.completed)
@@ -713,6 +706,24 @@ class TuyaBLEConfigFlow(
         )
 
     @callback
+    def _probe_result(
+        self,
+        credentials: TuyaBLEDeviceCredentials,
+        outcome: ProbeOutcome | None,
+        pairing_uuid: str | None,
+    ) -> tuple[tuple[TuyaBLEDeviceCredentials, str] | None, bool]:
+        """Return a collected match and whether the probe failed."""
+        if outcome == ProbeOutcome.MATCHED and pairing_uuid is not None:
+            return (
+                replace(
+                    credentials,
+                    connection_profile=self._verified_profile,
+                    security_mode=self._verified_security_mode,
+                ),
+                pairing_uuid,
+            ), False
+        return None, outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE)
+
     def _async_report_probe_progress(self, done: int) -> None:
         """Publish the credential probe now being attempted."""
         self._probe_progress_action = "testing_credentials"
