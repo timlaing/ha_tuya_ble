@@ -170,8 +170,10 @@ class _MobileLoginMixin:
             updates[CONF_MOBILE_SNAPSHOT] = filter_mobile_snapshot(
                 self._mobile_snapshot
             )
-            if self._mobile_keys_imported:
-                updates[CONF_CREDENTIAL_SOURCE] = "mobile_app"
+        if self._mobile_keys_imported:
+            # Keys can be persisted without a snapshot (e.g. continuing an
+            # unverified setup), so record their source independently.
+            updates[CONF_CREDENTIAL_SOURCE] = "mobile_app"
         return updates
 
     def _mobile_reconfigure_updates(
