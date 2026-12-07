@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, replace
+from itertools import islice
 import logging
 import time
 from typing import Any, cast
@@ -614,9 +615,10 @@ class TuyaBLEConfigFlow(
                 advertisement.product_id,
                 allow_advertised_uuid=True,
             )
-            # The hinted count can omit fallback records; count the complete
-            # eligible set so progress never reports more probes than the total.
-            eligible = list(candidates)
+            # The hinted count can omit fallback records, so the progress total
+            # comes from the eligible records themselves. Materialise no more
+            # than the cap can probe, plus records skipped for live claims.
+            eligible = list(islice(candidates, PROBE_MAX_CANDIDATES + len(claims)))
             budget = _ProbeBudget(
                 total=max(
                     1,
