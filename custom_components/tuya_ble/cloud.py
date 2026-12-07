@@ -248,27 +248,26 @@ class HASSTuyaBLEDeviceManager:
         *,
         allow_advertised_uuid: bool = False,
     ) -> tuple[int, Iterator[TuyaBLEDeviceCredentials]]:
-        """Count eligible records and lazily build credentials in sorted order.
+        """Count hinted records and lazily build eligible credentials in order.
 
         With ``allow_advertised_uuid``, records carrying that UUID are eligible
         and come first, followed by records of ``product_id`` and then the
         other eligible records, each group ordered by device ID. If any
-        same-UUID records are eligible, only they are counted against the
-        safety cap, so unrelated records cannot hide them; the iterator still
-        yields the remaining records as fallbacks. Without the flag, matching
-        UUID records are excluded so the direct credential lookup owns them.
+        same-UUID records are eligible, only they are counted, so unrelated
+        records cannot hide them; the iterator still yields the remaining
+        records as fallbacks. Without the flag, matching UUID records are
+        excluded so the direct credential lookup owns them.
 
-        The caller checks the returned count against its safety cap before
-        consuming the iterator and builds no probe credentials when the count
-        exceeds it. The count can be smaller than the iterator, so the caller
-        also stops after the cap's probes.
+        The count can be smaller than the iterator because fallback records are
+        not counted when a hint matches. The caller counts the full iterator for
+        progress and stops probing at its own cap.
 
         Without a decoded identity (empty ``advertised_uuid``) a readable
         product ID is the only hint. It is unverified (bound bytes can be
         printable), so it never excludes a record: when eligible records have
-        that product only they are counted against the cap, and the others are
-        fallbacks probed within the cap's remaining slots. A hint that matches
-        no eligible record is ignored and every record is counted.
+        that product only they are counted, and the others are fallbacks probed
+        within the caller's remaining slots. A hint that matches no eligible
+        record is ignored and every record is counted.
         """
         if self._manager is None:
             await self.initialize()

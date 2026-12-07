@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import logging
 import time
 from typing import Any, cast
@@ -80,9 +80,16 @@ from .tuya_ble import (
     decode_tuya_ble_advertisement,
 )
 
-PROBE_MAX_CANDIDATES = 4
+PROBE_MAX_CANDIDATES = 10
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class _ProbeBudget:
+    """Probes completed across all passes of one setup."""
+
+    completed: int = 0
 
 
 # Small workflow mixins keep independent HA form lifecycles out of this module.
@@ -119,6 +126,8 @@ class TuyaBLEConfigFlow(
         self._probe_advertisement: TuyaBLEAdvertisementInfo | None = None
         self._probe_source_step = "device"
         self._probe_error: str | None = None
+        self._probe_progress_action = "verify_device"
+        self._probe_progress_placeholders: dict[str, str] | None = None
         self._verified_profile: ConnectionProfile | None = None
         self._verified_security_mode: SecurityMode | None = None
         self._unverified_credentials: tuple[TuyaBLEDeviceCredentials, str] | None = None
@@ -361,6 +370,8 @@ class TuyaBLEConfigFlow(
         self._probe_discovery = discovery_info
         self._probe_advertisement = advertisement
         self._probe_source_step = source_step
+        self._probe_progress_action = "verify_device"
+        self._probe_progress_placeholders = None
         self._probe_task = self.hass.async_create_task(verification)
         self._probe_task.add_done_callback(_consume_probe_result)
         return self.async_show_progress(
@@ -448,7 +459,10 @@ class TuyaBLEConfigFlow(
             return self.async_abort(reason="unknown")
         if not task.done():
             return self.async_show_progress(
-                step_id="probe", progress_action="verify_device", progress_task=task
+                step_id="probe",
+                progress_action=self._probe_progress_action,
+                description_placeholders=self._probe_progress_placeholders,
+                progress_task=task,
             )
         return self.async_show_progress_done(next_step_id="probe_finish")
 
@@ -594,31 +608,38 @@ class TuyaBLEConfigFlow(
         await async_setup_registry(self.hass)
         lock, claims = _probe_state(self.hass)
         async with lock:
-            count, candidates = await manager.get_probe_candidates(
+            _count, candidates = await manager.get_probe_candidates(
                 advertisement.uuid,
                 advertisement.product_id,
                 allow_advertised_uuid=True,
             )
+            # The iterator is consumed lazily: the status text reports each
+            # probe as it happens, so no progress total is needed.
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
                     claims.pop(device_id, None)
+            budget = _ProbeBudget()
             claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
-                    discovery_info, advertisement, iter((claimed_credentials,)), claims
+                    discovery_info,
+                    advertisement,
+                    iter((claimed_credentials,)),
+                    claims,
+                    budget,
                 )
                 if result[0] is not None:
                     return result
                 claimed_error = result[2]
+                if budget.completed >= PROBE_MAX_CANDIDATES:
+                    return result
                 candidates = (
                     candidate
                     for candidate in candidates
                     if candidate.device_id != claimed_credentials.device_id
                 )
-            if count > PROBE_MAX_CANDIDATES:
-                return None, None, "too_many_candidates"
             result = await self._async_probe_candidates(
-                discovery_info, advertisement, candidates, claims
+                discovery_info, advertisement, candidates, claims, budget
             )
             if (
                 result[0] is None
@@ -634,39 +655,39 @@ class TuyaBLEConfigFlow(
         advertisement: TuyaBLEAdvertisementInfo,
         candidates: Iterator[TuyaBLEDeviceCredentials],
         claims: dict[str, ProbeClaim],
+        budget: _ProbeBudget,
     ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
-        """Probe unclaimed candidates in order, up to the probe cap.
+        """Probe unclaimed candidates in order, within the shared probe budget.
 
-        The cap also bounds unverified-hint fallbacks queued after the count;
-        claimed and unmapped records do no BLE I/O, so they use no slot. Every
+        Claimed and unmapped records do no BLE I/O, so they use no slot. Every
         match is collected: two indistinguishable matches are not resolved by
         silently choosing one.
         """
         probe_failed = False
-        probed = 0
         matches: list[tuple[TuyaBLEDeviceCredentials, str]] = []
+        reported = 0
         for credentials in candidates:
             self._abort_if_flow_removed()
             if credentials.device_id in claims:
                 continue
+            # Publish the credential being tried while its BLE probe runs.
+            reported = budget.completed + 1
+            self._async_report_probe_progress(reported)
             outcome, pairing_uuid = await self._async_try_probe_cloud_candidate(
                 discovery_info, advertisement, credentials
             )
             self._abort_if_flow_removed()
-            if outcome == ProbeOutcome.MATCHED and pairing_uuid is not None:
-                matches.append((
-                    replace(
-                        credentials,
-                        connection_profile=self._verified_profile,
-                        security_mode=self._verified_security_mode,
-                    ),
-                    pairing_uuid,
-                ))
-            elif outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE):
-                probe_failed = True
-            probed += outcome is not None
-            if probed >= PROBE_MAX_CANDIDATES:
+            match, failed = self._probe_result(credentials, outcome, pairing_uuid)
+            if match is not None:
+                matches.append(match)
+            probe_failed = probe_failed or failed
+            if outcome is not None:
+                budget.completed += 1
+            if budget.completed >= PROBE_MAX_CANDIDATES:
                 break
+        if budget.completed and reported != budget.completed:
+            # The last candidate did no BLE I/O (e.g. unmapped): correct the count.
+            self._async_report_probe_progress(budget.completed)
         if len(matches) > 1:
             return None, None, "ambiguous_cloud_identity"
         if matches:
@@ -683,6 +704,31 @@ class TuyaBLEConfigFlow(
             None,
             ("bluetooth_probe_failed" if probe_failed else "device_not_registered"),
         )
+
+    @callback
+    def _probe_result(
+        self,
+        credentials: TuyaBLEDeviceCredentials,
+        outcome: ProbeOutcome | None,
+        pairing_uuid: str | None,
+    ) -> tuple[tuple[TuyaBLEDeviceCredentials, str] | None, bool]:
+        """Return a collected match and whether the probe failed."""
+        if outcome == ProbeOutcome.MATCHED and pairing_uuid is not None:
+            return (
+                replace(
+                    credentials,
+                    connection_profile=self._verified_profile,
+                    security_mode=self._verified_security_mode,
+                ),
+                pairing_uuid,
+            ), False
+        return None, outcome in (ProbeOutcome.INCONCLUSIVE, ProbeOutcome.RETRYABLE)
+
+    def _async_report_probe_progress(self, done: int) -> None:
+        """Publish the credential probe now being attempted."""
+        self._probe_progress_action = "testing_credentials"
+        self._probe_progress_placeholders = {"done": str(done)}
+        self.async_notify_flow_changed()
 
     async def _async_try_probe_cloud_candidate(
         self,
