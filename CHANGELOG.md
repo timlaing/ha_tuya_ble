@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-07
+
 ### Added
 
 - **GRILLMEISTER BT Grill Thermometer (`swtz` / `hquo4gah`, #240, experimental)**: battery, two whole-degree probe temperatures that follow the °C/°F unit select, probe target temperatures (−30 to 300 °C), temperature unit and alarm, from the reporter's cloud DP schema. Bluetooth behaviour on the device still needs physical verification. Thanks to @phans1314 for the schema.
