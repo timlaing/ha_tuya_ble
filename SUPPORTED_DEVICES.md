@@ -63,12 +63,13 @@ doorbell event; other lock doorbell mappings await device evidence.
 
 ## Smart Locks (category_id `ms`)
 
-- Smart Lock (product_ids `ludzroix`, `isk2p555`, `gumrixyt`, `uamrw6h3`, `sidhzylo`, `mqc2hevy`, `a6nttc41`, `okkyfgfs`, `k53ok3u9`). Supports lock/unlock, alarm events, door status, and per-device unlock tracking (BLE, fingerprint, password, card, phone remote, dynamic code).
-- Unnamed lock (product_id `bvclwu9b`). Identical coverage to `gumrixyt` — lock/unlock on DP 47 from the `_category_ms.yaml` default, plus battery, door status and lock alarm status — minus the lock motor-state switch.
+- Smart Lock (product_ids `ludzroix`, `isk2p555`, `uamrw6h3`, `sidhzylo`, `mqc2hevy`, `a6nttc41`, `okkyfgfs`, `k53ok3u9`). Supports lock/unlock, alarm events, door status, and per-device unlock tracking (BLE, fingerprint, password, card, phone remote, dynamic code).
+- Unnamed lock (product_id `bvclwu9b`). Lock/unlock on DP 47 from the `_category_ms.yaml` default, plus battery, door status and lock alarm status.
+- Bluetooth Cabinet Lock (`gumrixyt`, experimental, #220). The firmware's numbered cloud schema has no DP 40 or 47: battery on DP 8, low-battery alarm on DP 21, the automatic-lock setting on DP 33, and the passwordless key pair on DP 60/61. Lock and unlock send a one-time key command; Open sends an unverified command. The lock state stays unknown because no bolt report is known. DP 60/61 values are redacted. The device does not answer status requests, so on-demand status polling is not recommended.
 - TenixLox KB150A (product_id `0binhnjg`). Lock/unlock on DP 47, plus battery, alarm events and the lock motor-state switch.
 - Pulido P13 (product_id `kdq0tdbz`). Lock/unlock on DP 47, plus alarm events and the lock motor-state switch.
 
-Additional experimental products ([evidence and limitations](docs/lock-product-audit.md)):
+Additional experimental products:
 
 - Pulido PLD_P130 (`0qxp5u7s`): lock, held-open passage unlock, momentary Open/button, passage switch, battery and fingerprint/Bluetooth diagnostics. Uses shared lock handlers; state remains unknown until reported.
 - Pirnar Securosmart (`uyf1ewof`): read-only battery, fingerprint/Bluetooth user numbers, motor, hijack and automatic-lock diagnostics. No commands: supplied DP6 is RAW, not the BOOL used by the source patch.
@@ -101,7 +102,7 @@ Never share that check or DP71 values.
 
 **FB61 keypad lock** (`cwbkvo2r`) is reported working via a Bluetooth proxy on Home Assistant with a Tuya BLE v2.10.0 build that includes this descriptor (contributor hardware report; DP range and enum order not independently verified). It exposes last-used fingerprint, password, dynamic, card and Bluetooth user IDs (DP 12/13/14/15/19), volume (DP 31: mute/low/normal/high), an automatic-lock switch (DP 33) and auto-lock time (DP 36, 1–1800 s as reported). Unlocks on this keypad trigger a separate smart lock, and no truthful locked-state data point has been confirmed, so the descriptor has no lock entity.
 
-Additional experimental products ([evidence and limitations](docs/lock-product-audit.md)):
+Additional experimental products:
 
 - Smart Lock H13 (`kholoaew`): battery, password user number, motor diagnostic, volume/language and automatic-lock settings, and a lock-only button. Unlock explicitly failed in source testing; no lock entity.
 - **Drawer Lock CTL20H (`y2yaegze`) — experimental**: lock state from DP47, lock on DP46 and unlock on DP71 with the stored cloud `ble_unlock_check`, plus battery, card/Bluetooth/remote user-number and automatic-lock diagnostics. The unlock path is owner-verified on one lock (ha-tuya-ble/ha_tuya_ble#361) but the lock command and cloud-flow check fetch were not hardware-confirmed; test on your own device. CTL20H_8018 (`qcrilcpr`): battery only; source handshake quirks are not ported here, so connection can still fail, and no unlock command is exposed.
