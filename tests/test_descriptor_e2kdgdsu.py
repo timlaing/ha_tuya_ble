@@ -1,4 +1,5 @@
 """Hardware-tested controls of the AQUA CREATIV TITAN PRO 300 (``dj/e2kdgdsu``)."""
+# pylint: disable=protected-access
 
 from __future__ import annotations
 
