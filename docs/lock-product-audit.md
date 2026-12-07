@@ -134,9 +134,13 @@ Wire types: Raw, BOOL and VALUE/Integer. Scaling is 1 unless stated.
 | 73  | `remote_pd_setkey_check`         | —     | unspecified                           | Mentioned in the issue summary, not in the numbered schema; not mapped             |
 
 The same report notes that DP 8 and 33 arrive over `FUN_RECEIVE_DP` on connect,
-while `FUN_SENDER_DEVICE_STATUS` times out and triggers a reconnect. No
-descriptor-level status-poll exemption exists; leave on-demand status polling
-disabled for this product until a firmware/protocol fix is established.
+while `FUN_SENDER_DEVICE_STATUS` times out and triggers a reconnect. The
+integration sends this request after each reconnect while the connection is
+kept open, and after each on-demand connect unless a status request is already
+in flight. No option disables these connect-time requests. The periodic status
+poll applies only when the connection is not kept open and defaults to 900
+seconds; enter 0 for the status refresh interval to turn it off. No
+descriptor-level status-poll exemption exists.
 
 ## Physical verification still required
 
