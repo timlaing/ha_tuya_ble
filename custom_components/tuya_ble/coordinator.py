@@ -71,50 +71,72 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         request keeps the current data, so availability stays decided by
         `connected` and a missed manual refresh does not blank the entities.
         """
-        address = self.device.address
-        if not self.device.keep_connection and not (self._linked or self._present):
-            _LOGGER.debug("%s: Refresh skipped, device not advertising", address)
-            return self.data if self.data is not None else {}
+        if not self._refreshable():
+            _LOGGER.debug(
+                "%s: Refresh skipped, device not advertising", self.device.address
+            )
+            return self._current_data()
+        await self._await_status_refresh()
+        return self._current_data()
+
+    def _current_data(self) -> dict[str, Any]:
+        """Return the coordinator data, using an empty dict before any report."""
+        return self.data if self.data is not None else {}
+
+    def _refreshable(self) -> bool:
+        """Return whether a requested refresh can reach the device."""
+        return self.device.keep_connection or self._linked or self._present
+
+    async def _await_status_refresh(self) -> None:
+        """Wait for the status request, following any connect-time replacement."""
         deadline = time.monotonic() + STATUS_REFRESH_TIMEOUT
         while True:
-            if self._status_task is None or self._status_task.done():
-                self._async_request_status()
+            self._ensure_status_request()
             task = self._status_task
             assert task is not None  # set by `_async_request_status`
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                _LOGGER.warning(
-                    "%s: Refresh timed out after %s seconds",
-                    address,
-                    STATUS_REFRESH_TIMEOUT,
-                )
-                break
+                self._log_refresh_timeout()
+                return
             done, _ = await asyncio.wait({task}, timeout=remaining)
             if not done:
-                _LOGGER.warning(
-                    "%s: Refresh timed out after %s seconds",
-                    address,
-                    STATUS_REFRESH_TIMEOUT,
-                )
-                break
+                self._log_refresh_timeout()
+                return
             if task.cancelled():
-                # A connect callback can replace the request that opened the
-                # link. Follow the replacement within the original budget; an
-                # unrelated cancellation is a failed refresh.
-                replacement = self._status_task
-                if replacement is not None and replacement is not task:
+                if self._status_was_replaced(task):
                     continue
-                _LOGGER.warning("%s: Refresh cancelled", address)
-                break
-            if (error := task.exception()) is not None:
-                _LOGGER.warning(
-                    "%s: Refresh failed: %s: %s",
-                    address,
-                    type(error).__name__,
-                    error,
-                )
-            break
-        return self.data if self.data is not None else {}
+                _LOGGER.warning("%s: Refresh cancelled", self.device.address)
+                return
+            self._log_status_failure(task)
+            return
+
+    def _ensure_status_request(self) -> None:
+        """Start a status request unless one is already in flight."""
+        if self._status_task is None or self._status_task.done():
+            self._async_request_status()
+
+    def _status_was_replaced(self, task: asyncio.Task[None]) -> bool:
+        """Return whether a connect callback replaced this status task."""
+        replacement = self._status_task
+        return replacement is not None and replacement is not task
+
+    def _log_refresh_timeout(self) -> None:
+        """Report a refresh that did not finish within its budget."""
+        _LOGGER.warning(
+            "%s: Refresh timed out after %s seconds",
+            self.device.address,
+            STATUS_REFRESH_TIMEOUT,
+        )
+
+    def _log_status_failure(self, task: asyncio.Task[None]) -> None:
+        """Report a finished status request that failed."""
+        if (error := task.exception()) is not None:
+            _LOGGER.warning(
+                "%s: Refresh failed: %s: %s",
+                self.device.address,
+                type(error).__name__,
+                error,
+            )
 
     async def async_shutdown(self) -> None:
         """Cancel any pending disconnect timer or status request on teardown."""
