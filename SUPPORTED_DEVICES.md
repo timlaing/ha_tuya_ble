@@ -226,7 +226,8 @@ Entities: soil temperature, soil moisture, battery state, battery percentage. So
 
 ## Cooking thermometers (category_id `swtz`)
 
-- **GRILLMEISTER Bluetooth Cooking Thermometer** (Lidl, SK-T100, product_id `iv13iqhf`): battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C, negative readings confirmed). Probe presence (DP 16) and temperature unit (DP 17) are not yet confirmed and are not exposed.
+- **GRILLMEISTER Bluetooth Cooking Thermometer** (Lidl, SK-T100, product_id `iv13iqhf`): battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C, negative readings confirmed). An unplugged probe reports `±655350` (`±65535.0 °C`) and is shown as 0 °C; readings outside −100…1000 °C are shown as 0 °C too. Probe presence (DP 16) and temperature unit (DP 17) are not yet confirmed and are not exposed.
+- **GRILLMEISTER Grill Thermometer GTGT 2.4 A2** (Lidl, BBQ-SHUNKANG, product_id `3rzngbyy`) — _experimental_: battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C), sharing the `iv13iqhf` layout and unplugged-probe handling. Ported from ha-tuya-ble/ha_tuya_ble#368; the upstream reporter tested it on hardware, but it is not yet verified on this integration.
 - **BTH08 Smart Meat Thermometer** (product_id `o3nnpkat`) — _experimental_: battery (DP 1) and six probe temperatures (DPs 2–5, 28 and 29, 0.1 °C). Connection was confirmed, but which physical probe each DP reports is not. Target temperatures, timers, temperature unit and alarms are not exposed.
 - **GRILLMEISTER BT Grill Thermometer GTGT 2.4 A1** (Lidl, product_id `hquo4gah`) — _experimental_: battery (DP 1), two whole-degree probe temperatures that follow the °C/°F unit select (DPs 2/3), probe target temperatures (DPs 10/11, −30 to 300 °C), temperature unit (DP 17) and alarm (DP 44), from the reporter's cloud DP schema. Bluetooth behaviour on the device is not yet verified.
 

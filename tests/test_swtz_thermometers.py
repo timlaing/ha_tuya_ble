@@ -22,6 +22,7 @@ from custom_components.tuya_ble import (
     switch,
 )
 from custom_components.tuya_ble.coordinator import TuyaBLECoordinator
+from custom_components.tuya_ble.device_descriptors.handlers import temperature
 from custom_components.tuya_ble.device_registry import get_mapped_dp_ids, get_registry
 from custom_components.tuya_ble.entity import get_device_product_info
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
@@ -31,6 +32,7 @@ from tests.protocol_harness import ProtocolHarness, encrypt_payload, frame_packe
 
 _PROBES = {
     "iv13iqhf": {2: "probe_1_temperature", 3: "probe_2_temperature"},
+    "3rzngbyy": {2: "probe_1_temperature", 3: "probe_2_temperature"},
     "o3nnpkat": {
         2: "probe_1_temperature",
         3: "probe_2_temperature",
@@ -40,6 +42,9 @@ _PROBES = {
         29: "probe_6_temperature",
     },
 }
+
+# Products that share the unplugged-probe sentinel handler.
+_SENTINEL_PRODUCTS = ("iv13iqhf", "3rzngbyy")
 
 
 def _device(product_id: str) -> TuyaBLEDevice:
@@ -54,6 +59,7 @@ def _device(product_id: str) -> TuyaBLEDevice:
     ("product_id", "name"),
     [
         ("iv13iqhf", "GRILLMEISTER Bluetooth Cooking Thermometer"),
+        ("3rzngbyy", "GRILLMEISTER Grill Thermometer GTGT 2.4 A2"),
         ("o3nnpkat", "BTH08 Smart Meat Thermometer"),
     ],
 )
@@ -85,6 +91,8 @@ def test_probe_sensor_mappings(product_id: str) -> None:
         assert (
             mapping.description.native_unit_of_measurement == UnitOfTemperature.CELSIUS
         )
+        if product_id in _SENTINEL_PRODUCTS:
+            assert mapping.getter is temperature.probe_temperature
 
 
 @pytest.mark.parametrize("product_id", sorted(_PROBES))
@@ -93,6 +101,42 @@ async def test_probe_readings_are_signed_tenths(
     hass: HomeAssistant, product_id: str, raw: int, expected: float
 ) -> None:
     """Reported values divide by ten, including freezer (negative) readings."""
+    device = _device(product_id)
+    coordinator = TuyaBLECoordinator(hass, device)
+    product = get_device_product_info(device)
+    entities = [
+        sensor.TuyaBLESensor(hass, coordinator, device, product, mapping)
+        for mapping in sensor.get_mapping_by_device(device)
+    ]
+    with patch.object(sensor.TuyaBLESensor, "async_write_ha_state"):
+        for entity in entities:
+            await entity.async_added_to_hass()
+        add_dp(device, 1, TuyaBLEDataPointType.DT_VALUE, 90)
+        for dp_id in _PROBES[product_id]:
+            add_dp(device, dp_id, TuyaBLEDataPointType.DT_VALUE, raw)
+        coordinator.async_set_updated_data({})
+    battery, *probes = entities
+    assert battery.native_value == 90
+    assert [probe.native_value for probe in probes] == pytest.approx(
+        [expected] * len(probes)
+    )
+
+
+@pytest.mark.parametrize("product_id", _SENTINEL_PRODUCTS)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (655350, 0.0),  # unplugged probe
+        (-655350, 0.0),  # unplugged probe, other sign
+        (10001, 0.0),  # 1000.1 degC: not a temperature a probe can measure
+        (-1001, 0.0),
+        (-55, -5.5),  # a normal below-zero reading is kept
+    ],
+)
+async def test_probe_sentinel_and_impossible_readings_show_zero(
+    hass: HomeAssistant, product_id: str, raw: int, expected: float
+) -> None:
+    """An unplugged probe or an impossible reading is shown as 0 degC."""
     device = _device(product_id)
     coordinator = TuyaBLECoordinator(hass, device)
     product = get_device_product_info(device)
