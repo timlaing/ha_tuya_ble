@@ -262,10 +262,12 @@ async def test_refresh_follows_a_replacement_started_by_connect(
 
     assert device.replacement_started.is_set()
     assert device.status_requests == [1, 1]
-    assert device.original_task is not None and device.original_task.cancelled()
+    assert device.original_task is not None
+    assert device.original_task.cancelled()
     assert f"{ADDRESS}: Refresh timed out after 0.05 seconds" in caplog.text
     replacement = coordinator._status_task
-    assert replacement is not None and replacement is device.replacement_task
+    assert replacement is not None
+    assert replacement is device.replacement_task
     await coordinator.async_shutdown()
     with pytest.raises(asyncio.CancelledError):
         await replacement
