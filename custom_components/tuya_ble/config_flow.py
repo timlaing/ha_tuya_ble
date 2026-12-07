@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, replace
-from itertools import islice
 import logging
 import time
 from typing import Any, cast
@@ -616,9 +615,10 @@ class TuyaBLEConfigFlow(
                 allow_advertised_uuid=True,
             )
             # The hinted count can omit fallback records, so the progress total
-            # comes from the eligible records themselves. Materialise no more
-            # than the cap can probe, plus records skipped for live claims.
-            eligible = list(islice(candidates, PROBE_MAX_CANDIDATES + len(claims)))
+            # comes from the eligible records themselves. They are all
+            # materialised: records skipped for claims or missing data points
+            # take no probe slot, so no fixed bound can safely cut the iterator.
+            eligible = list(candidates)
             for device_id, (_, _, expires) in tuple(claims.items()):
                 if expires < time.monotonic():
                     claims.pop(device_id, None)
