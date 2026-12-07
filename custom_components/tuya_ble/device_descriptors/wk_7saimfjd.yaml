@@ -1,0 +1,32 @@
+category: wk
+product_id: 7saimfjd
+device_name: Smart Radiator Thermostat
+model_name: 7saimfjd
+entities:
+  climate:
+    - translation_key: thermostatic_radiator_valve
+      name: Radiator thermostat
+      hvac_switch_dp_id: 1
+      hvac_switch_mode: heat
+      # The Tuya enum range lists eco first, followed by program.
+      preset_enum_dp_id: 2
+      preset_enum_values:
+        eco: 0
+        program: 1
+      current_temperature_dp_id: 24
+      current_temperature_coefficient: 10.0
+      target_temperature_dp_id: 16
+      target_temperature_coefficient: 10.0
+      target_temperature_min: 7.0
+      target_temperature_max: 35.0
+      target_temperature_step: 0.5
+  number:
+    - dp_id: 27
+      translation_key: temperature_calibration
+      name: Temperature calibration
+      unit: "°C"
+      entity_category: config
+      mode: box
+      min_value: -5
+      max_value: 5
+      step: 1
