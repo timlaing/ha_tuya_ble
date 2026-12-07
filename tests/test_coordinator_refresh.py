@@ -40,6 +40,17 @@ from tests.test_coordinator import (
 REFRESH_TIMEOUT = "custom_components.tuya_ble.coordinator.STATUS_REFRESH_TIMEOUT"
 
 
+class _SelfCancellingStatusDevice(StatusRecordingDevice):
+    """Device double whose status task cancels itself without a replacement."""
+
+    async def update(self) -> None:
+        """Cancel this request so the refresh sees an unrelated cancellation."""
+        self.status_requests.append(1)
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+
+
 class _ReplacingStatusDevice(StatusRecordingDevice):
     """Device whose first status request opens the link and is replaced."""
 
@@ -172,6 +183,62 @@ async def test_refresh_timeout_leaves_the_request_running(
     await coordinator.async_shutdown()
     with pytest.raises(asyncio.CancelledError):
         await pending
+
+
+async def test_refresh_with_no_budget_times_out(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A zero timeout ends the refresh without waiting for the request."""
+    coordinator, _ = _make_on_demand_coord(hass, _PendingStatusDevice)
+    _start_on_demand(coordinator)
+    caplog.set_level(logging.WARNING)
+
+    with patch(REFRESH_TIMEOUT, 0):
+        await coordinator.async_refresh()
+
+    assert f"{ADDRESS}: Refresh timed out after 0 seconds" in caplog.text
+    assert coordinator._status_task is not None
+    pending = coordinator._status_task
+    assert pending is not None
+    await coordinator.async_shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+
+async def test_unrelated_cancellation_is_reported(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A cancelled status task with no replacement ends the refresh."""
+    coordinator, device = _make_on_demand_coord(hass, _SelfCancellingStatusDevice)
+    _start_on_demand(coordinator)
+    caplog.set_level(logging.WARNING)
+
+    with patch(REFRESH_TIMEOUT, 0.1):
+        await coordinator.async_refresh()
+
+    assert device.status_requests == [1]
+    assert f"{ADDRESS}: Refresh cancelled" in caplog.text
+    assert coordinator.last_update_success is True
+    await coordinator.async_shutdown()
+
+
+async def test_status_was_replaced_predicate(hass: HomeAssistant) -> None:
+    """Only a different live status task counts as a replacement."""
+    coordinator, _ = _make_coord(hass)
+    task = asyncio.create_task(asyncio.sleep(0))
+    other = asyncio.create_task(asyncio.sleep(0))
+    try:
+        coordinator._status_task = task
+        assert coordinator._status_was_replaced(task) is False
+        coordinator._status_task = None
+        assert coordinator._status_was_replaced(task) is False
+        coordinator._status_task = other
+        assert coordinator._status_was_replaced(task) is True
+    finally:
+        task.cancel()
+        other.cancel()
+        await asyncio.gather(task, other, return_exceptions=True)
+        await coordinator.async_shutdown()
 
 
 async def test_refresh_follows_a_replacement_started_by_connect(
