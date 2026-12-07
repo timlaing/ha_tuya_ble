@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.components import bluetooth
@@ -74,24 +75,45 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.device.keep_connection and not (self._linked or self._present):
             _LOGGER.debug("%s: Refresh skipped, device not advertising", address)
             return self.data if self.data is not None else {}
-        if self._status_task is None or self._status_task.done():
-            self._async_request_status()
-        task = self._status_task
-        assert task is not None  # set by `_async_request_status`
-        done, _ = await asyncio.wait({task}, timeout=STATUS_REFRESH_TIMEOUT)
-        if not done:
-            _LOGGER.warning(
-                "%s: Refresh timed out after %s seconds",
-                address,
-                STATUS_REFRESH_TIMEOUT,
-            )
-        elif not task.cancelled() and (error := task.exception()) is not None:
-            _LOGGER.warning(
-                "%s: Refresh failed: %s: %s",
-                address,
-                type(error).__name__,
-                error,
-            )
+        deadline = time.monotonic() + STATUS_REFRESH_TIMEOUT
+        while True:
+            if self._status_task is None or self._status_task.done():
+                self._async_request_status()
+            task = self._status_task
+            assert task is not None  # set by `_async_request_status`
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _LOGGER.warning(
+                    "%s: Refresh timed out after %s seconds",
+                    address,
+                    STATUS_REFRESH_TIMEOUT,
+                )
+                break
+            done, _ = await asyncio.wait({task}, timeout=remaining)
+            if not done:
+                _LOGGER.warning(
+                    "%s: Refresh timed out after %s seconds",
+                    address,
+                    STATUS_REFRESH_TIMEOUT,
+                )
+                break
+            if task.cancelled():
+                # A connect callback can replace the request that opened the
+                # link. Follow the replacement within the original budget; an
+                # unrelated cancellation is a failed refresh.
+                replacement = self._status_task
+                if replacement is not None and replacement is not task:
+                    continue
+                _LOGGER.warning("%s: Refresh cancelled", address)
+                break
+            if (error := task.exception()) is not None:
+                _LOGGER.warning(
+                    "%s: Refresh failed: %s: %s",
+                    address,
+                    type(error).__name__,
+                    error,
+                )
+            break
         return self.data if self.data is not None else {}
 
     async def async_shutdown(self) -> None:

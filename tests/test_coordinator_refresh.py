@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
@@ -19,7 +19,12 @@ from pytest_homeassistant.common import MockConfigEntry, MockEntityPlatform
 from custom_components.tuya_ble.const import DOMAIN
 from custom_components.tuya_ble.coordinator import TuyaBLECoordinator
 from custom_components.tuya_ble.entity import TuyaBLEEntity
-from tests.conftest import StatusRecordingDevice, make_product_info
+from tests.conftest import (
+    StatusRecordingDevice,
+    make_credentials,
+    make_product_info,
+    make_status_device,
+)
 from tests.test_coordinator import (
     ADDRESS,
     _FailingStatusDevice,
@@ -33,6 +38,29 @@ from tests.test_coordinator import (
 # through `CoordinatorEntity.async_update`, which calls `async_request_refresh`.
 
 REFRESH_TIMEOUT = "custom_components.tuya_ble.coordinator.STATUS_REFRESH_TIMEOUT"
+
+
+class _ReplacingStatusDevice(StatusRecordingDevice):
+    """Device whose first status request opens the link and is replaced."""
+
+    def __init__(self, manager: Any, ble_device: Any, advertisement_data: Any) -> None:
+        """Track whether the connect-triggered replacement has started."""
+        super().__init__(manager, ble_device, advertisement_data)
+        self.coordinator: TuyaBLECoordinator | None = None
+        self.first_request = True
+        self.replacement_started = asyncio.Event()
+
+    async def update(self) -> None:
+        """Open the link on the first request, then stay in flight."""
+        self.status_requests.append(1)
+        if self.first_request:
+            self.first_request = False
+            assert self.coordinator is not None
+            # The connected callback cancels this task and starts a replacement.
+            self.coordinator._async_handle_connect()
+            await asyncio.Event().wait()
+        self.replacement_started.set()
+        await asyncio.Event().wait()
 
 
 def _make_entity(
@@ -144,6 +172,29 @@ async def test_refresh_timeout_leaves_the_request_running(
     await coordinator.async_shutdown()
     with pytest.raises(asyncio.CancelledError):
         await pending
+
+
+async def test_refresh_follows_a_replacement_started_by_connect(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The refresh waits for a replacement task created when the link opens."""
+    device = make_status_device(device_cls=_ReplacingStatusDevice)
+    device._device_info = make_credentials()
+    coordinator = TuyaBLECoordinator(hass, device)
+    device.coordinator = coordinator
+    caplog.set_level(logging.WARNING)
+
+    with patch(REFRESH_TIMEOUT, 0.05):
+        await coordinator.async_refresh()
+
+    assert device.replacement_started.is_set()
+    assert device.status_requests == [1, 1]
+    assert f"{ADDRESS}: Refresh timed out after 0.05 seconds" in caplog.text
+    replacement = coordinator._status_task
+    assert replacement is not None
+    await coordinator.async_shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await replacement
 
 
 async def test_failed_refresh_keeps_data_and_availability(
