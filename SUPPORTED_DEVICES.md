@@ -112,6 +112,7 @@ Additional experimental products:
 ## Climate (category_id `wk`)
 
 - Thermostatic Radiator Valve (product_ids `drlajpqc`, `nhj2j7su`, `zmachryv`). Supports temperature set, modes, and calibration. Additional switches: window check, antifreeze, child lock, water scale proof, programming mode.
+- Waterworks Smart Radiator Thermostat (`7saimfjd`): Heat/Off, eco/program presets, target temperature 7–35 °C, measured temperature and temperature calibration.
 
 ## Climate (category_id `wkf`)
 
