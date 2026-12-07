@@ -1,0 +1,34 @@
+# Lidl GRILLMEISTER GTGT 2.4 A2 Bluetooth grill thermometer (BBQ-SHUNKANG),
+# ported from ha-tuya-ble/ha_tuya_ble#368. Same battery/probe layout as
+# iv13iqhf: DP1 battery %, DP2/DP3 probe temperatures as signed 0.1 degC.
+# The upstream reporter tested it on a real device; this port still needs
+# physical verification here. An unplugged probe reports +/-655350 raw, which
+# the shared probe_temperature handler shows as 0 degC instead of 65535 degC.
+category: swtz
+product_id: 3rzngbyy
+device_name: GRILLMEISTER Grill Thermometer GTGT 2.4 A2
+model_name: 3rzngbyy
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 2
+      translation_key: probe_1_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        read: temperature.probe_temperature
+    - dp_id: 3
+      translation_key: probe_2_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        read: temperature.probe_temperature

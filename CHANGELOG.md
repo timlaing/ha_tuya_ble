@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning].
 ### Added
 
 - **GRILLMEISTER BT Grill Thermometer (`swtz` / `hquo4gah`, #240, experimental)**: battery, two whole-degree probe temperatures that follow the °C/°F unit select, probe target temperatures (−30 to 300 °C), temperature unit and alarm, from the reporter's cloud DP schema. Bluetooth behaviour on the device still needs physical verification. Thanks to @phans1314 for the schema.
+- **GRILLMEISTER GTGT 2.4 A2 grill thermometer (`swtz` / `3rzngbyy`, #254, experimental)**: battery and two probe temperatures, sharing the existing `iv13iqhf` layout. Both GRILLMEISTER thermometers now show 0 °C for an unplugged probe (`±655350`, normally `±65535.0 °C`) or any reading outside −100…1000 °C, instead of the sentinel, so history graphs keep a usable Y axis. Ported from ha-tuya-ble/ha_tuya_ble#368. The upstream reporter tested `3rzngbyy` and the sentinel on real hardware; this port still needs physical verification here.
 - **Drawer Lock CTL20H (`jtmspro` / `y2yaegze`, #218, experimental)**: owner-verified lock state from DP47, lock on DP46 and unlock on DP71 built from the stored cloud `ble_unlock_check`, ported from ha-tuya-ble/ha_tuya_ble#361. The lock command and cloud-flow check fetch were not hardware-confirmed; CTL20H_8018 (`qcrilcpr`) is unchanged.
 
 ### Fixed

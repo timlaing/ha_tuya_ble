@@ -17,6 +17,7 @@ from custom_components.tuya_ble.device_descriptors.handlers import (
     measurement,
     raw,
     rssi,
+    temperature,
     water_valve,
 )
 from custom_components.tuya_ble.device_descriptors.handlers.fingerbot import (
@@ -796,3 +797,59 @@ async def test_measurement_replaces_non_numeric_previous_value(
     add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 1)
     measurement.active_throttled(entity)
     assert entity.native_value == 1.0
+
+
+def _probe_owner(value: Any, coefficient: float = 10.0) -> Any:
+    """Build a fake sensor on DP 104 with one probe datapoint value."""
+    owner = make_fake_owner({104: make_datapoint(value)})
+    owner.coefficient = coefficient
+    return owner
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        (240, 24.0),
+        (0, 0.0),
+        (-55, -5.5),
+        (10000, 1000.0),  # upper plausible bound
+        (-1000, -100.0),  # lower plausible bound
+        (655350, 0.0),  # unplugged probe
+        (-655350, 0.0),  # unplugged probe, other sign
+        (10001, 0.0),  # above the plausible range
+        (-1001, 0.0),  # below the plausible range
+    ],
+)
+def test_probe_temperature_maps_sentinel_and_impossible_values(
+    raw_value: int, expected: float
+) -> None:
+    """The sentinel and impossible readings show 0; normal signed readings stay."""
+    owner = _probe_owner(raw_value)
+    temperature.probe_temperature(owner)
+    assert owner.set_native_value_calls == [expected]
+
+
+def test_probe_temperature_uses_the_mapping_coefficient() -> None:
+    """A product that reports whole degrees still gets a correct reading."""
+    owner = _probe_owner(250, coefficient=1.0)
+    temperature.probe_temperature(owner)
+    assert owner.set_native_value_calls == [250.0]
+
+
+@pytest.mark.parametrize("value", ["hot", True, b"\x01"])
+def test_probe_temperature_ignores_non_numeric_values(value: Any) -> None:
+    """Strings, booleans and raw payloads leave the sensor alone."""
+    owner = _probe_owner(value)
+    temperature.probe_temperature(owner)
+    assert owner.set_native_value_calls == []
+
+
+@pytest.mark.parametrize("datapoints", [{}, {104: make_datapoint(None)}])
+def test_probe_temperature_without_a_usable_datapoint(
+    datapoints: dict[int, Any],
+) -> None:
+    """A missing datapoint or a datapoint without a value leaves the sensor alone."""
+    owner = make_fake_owner(datapoints)
+    owner.coefficient = 10.0
+    temperature.probe_temperature(owner)
+    assert owner.set_native_value_calls == []
