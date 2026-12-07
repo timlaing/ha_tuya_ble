@@ -170,8 +170,10 @@ class _MobileLoginMixin:
             updates[CONF_MOBILE_SNAPSHOT] = filter_mobile_snapshot(
                 self._mobile_snapshot
             )
-            if self._mobile_keys_imported:
-                updates[CONF_CREDENTIAL_SOURCE] = "mobile_app"
+        if self._mobile_keys_imported:
+            # Keys can be persisted without a snapshot (e.g. continuing an
+            # unverified setup), so record their source independently.
+            updates[CONF_CREDENTIAL_SOURCE] = "mobile_app"
         return updates
 
     def _mobile_reconfigure_updates(
@@ -376,7 +378,14 @@ class _MobileLoginMixin:
                 return await self.async_step_mobile_login()
             if flow.source == SOURCE_RECONFIGURE:
                 return await flow.async_step_reconfigure()
-            flow._unverified_setup = self._mobile_pending  # pylint: disable=protected-access
+            discovery, advertisement, credentials, error = self._mobile_pending
+            # A staged app pair carries the Security V2 key needed at runtime.
+            flow._unverified_setup = (  # pylint: disable=protected-access
+                discovery,
+                advertisement,
+                self._mobile_staged_credentials or credentials,
+                error,
+            )
             return await flow.async_step_unverified()
         return flow.async_show_form(
             step_id="mobile_result",
