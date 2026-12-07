@@ -12,8 +12,11 @@ from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityDescription
+from homeassistant.setup import async_setup_component
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockEntityPlatform
 
+from custom_components.tuya_ble.const import DOMAIN
 from custom_components.tuya_ble.coordinator import TuyaBLECoordinator
 from custom_components.tuya_ble.entity import TuyaBLEEntity
 from tests.conftest import StatusRecordingDevice, make_product_info
@@ -122,10 +125,13 @@ async def test_refresh_joins_a_status_request_in_flight(hass: HomeAssistant) -> 
         await pending
 
 
-async def test_refresh_timeout_leaves_the_request_running(hass: HomeAssistant) -> None:
+async def test_refresh_timeout_leaves_the_request_running(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """A device that is slow to answer ends the wait, not the request."""
     coordinator, _ = _make_on_demand_coord(hass, _PendingStatusDevice)
     _start_on_demand(coordinator)
+    caplog.set_level(logging.WARNING)
 
     with patch(REFRESH_TIMEOUT, 0.01):
         await coordinator.async_refresh()
@@ -134,12 +140,15 @@ async def test_refresh_timeout_leaves_the_request_running(hass: HomeAssistant) -
     assert pending is not None
     assert not pending.done()
     assert coordinator.last_update_success is True
+    assert f"{ADDRESS}: Refresh timed out after 0.01 seconds" in caplog.text
     await coordinator.async_shutdown()
     with pytest.raises(asyncio.CancelledError):
         await pending
 
 
-async def test_failed_refresh_keeps_data_and_availability(hass: HomeAssistant) -> None:
+async def test_failed_refresh_keeps_data_and_availability(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """A dropped BLE link during a refresh does not blank the entities."""
     coordinator, device = _make_on_demand_coord(hass, _FailingStatusDevice)
     _start_on_demand(coordinator)
@@ -149,6 +158,7 @@ async def test_failed_refresh_keeps_data_and_availability(hass: HomeAssistant) -
     entity = _make_entity(hass, coordinator)
     device.status_requests.clear()
     coordinator._async_handle_disconnect()
+    caplog.set_level(logging.WARNING)
 
     await coordinator.async_refresh()
 
@@ -156,6 +166,7 @@ async def test_failed_refresh_keeps_data_and_availability(hass: HomeAssistant) -
     assert coordinator.last_update_success is True
     assert coordinator.data == {"kept": 1}
     assert entity.available is True
+    assert f"{ADDRESS}: Refresh failed:" in caplog.text
     await coordinator.async_shutdown()
 
 
@@ -179,6 +190,35 @@ async def test_update_entity_does_not_make_the_entity_unavailable(
     assert coordinator.last_update_success is True
     assert entity.available is True
     await coordinator.async_shutdown()
+
+
+async def test_update_entity_service_refreshes_the_device(hass: HomeAssistant) -> None:
+    """The actual homeassistant.update_entity service reaches the coordinator."""
+    coordinator, device = _make_on_demand_coord(hass)
+    _start_on_demand(coordinator)
+    coordinator._reached = True
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "sensor", {})
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    platform = MockEntityPlatform(hass, domain="sensor", platform_name=DOMAIN)
+    platform.config_entry = entry
+    entity = _make_entity(hass, coordinator)
+    await platform.async_add_entities([entity])
+    await hass.async_block_till_done()
+    assert entity.entity_id is not None
+
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {"entity_id": entity.entity_id},
+        blocking=True,
+    )
+
+    assert device.status_requests == [1]
+    assert coordinator.last_update_success is True
+    await coordinator.async_shutdown()
+    await platform.async_reset()
 
 
 async def test_update_entity_on_several_entities_requests_status_once(

@@ -78,7 +78,20 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._async_request_status()
         task = self._status_task
         assert task is not None  # set by `_async_request_status`
-        await asyncio.wait({task}, timeout=STATUS_REFRESH_TIMEOUT)
+        done, _ = await asyncio.wait({task}, timeout=STATUS_REFRESH_TIMEOUT)
+        if not done:
+            _LOGGER.warning(
+                "%s: Refresh timed out after %s seconds",
+                address,
+                STATUS_REFRESH_TIMEOUT,
+            )
+        elif not task.cancelled() and (error := task.exception()) is not None:
+            _LOGGER.warning(
+                "%s: Refresh failed: %s: %s",
+                address,
+                type(error).__name__,
+                error,
+            )
         return self.data if self.data is not None else {}
 
     async def async_shutdown(self) -> None:
