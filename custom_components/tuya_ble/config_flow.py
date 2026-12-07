@@ -619,18 +619,19 @@ class TuyaBLEConfigFlow(
             # comes from the eligible records themselves. Materialise no more
             # than the cap can probe, plus records skipped for live claims.
             eligible = list(islice(candidates, PROBE_MAX_CANDIDATES + len(claims)))
+            for device_id, (_, _, expires) in tuple(claims.items()):
+                if expires < time.monotonic():
+                    claims.pop(device_id, None)
             budget = _ProbeBudget(
                 total=max(
                     1,
                     min(
-                        len(eligible) + int(claimed_credentials is not None),
+                        len(eligible)
+                        + self._claimed_probe_slots(claimed_credentials, claims),
                         PROBE_MAX_CANDIDATES,
                     ),
                 )
             )
-            for device_id, (_, _, expires) in tuple(claims.items()):
-                if expires < time.monotonic():
-                    claims.pop(device_id, None)
             claimed_error = ""
             if claimed_credentials is not None:
                 result = await self._async_probe_candidates(
@@ -662,6 +663,24 @@ class TuyaBLEConfigFlow(
             ):
                 return None, None, claimed_error
             return result
+
+    def _claimed_probe_slots(
+        self,
+        claimed: TuyaBLEDeviceCredentials | None,
+        claims: dict[str, ProbeClaim],
+    ) -> int:
+        """Return how many probe slots an explicit claimed record will take.
+
+        A claimed record already held by another flow, or one without mapped
+        data points, does no BLE I/O.
+        """
+        if (
+            claimed is None
+            or claimed.device_id in claims
+            or not get_mapped_dp_ids(claimed.category, claimed.product_id)
+        ):
+            return 0
+        return 1
 
     async def _async_probe_candidates(
         self,

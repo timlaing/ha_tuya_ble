@@ -708,6 +708,38 @@ async def test_claimed_probe_can_exhaust_shared_budget(hass: HomeAssistant) -> N
     assert flow._probe_progress_placeholders == {"done": "1", "total": "1"}
 
 
+async def test_claimed_record_held_elsewhere_is_not_in_progress_total(
+    hass: HomeAssistant,
+) -> None:
+    """A claimed record that another flow holds takes no probe slot."""
+    claimed = make_credentials(
+        uuid="1234567890abcdef", device_id="claimed-device", product_id="prod"
+    )
+    MockConfigEntry(
+        domain=DOMAIN, data={CONF_DEVICE_ID: claimed.device_id}
+    ).add_to_hass(hass)
+    flow, discovery = _flow(
+        hass, [make_credentials(uuid="other-1", device_id="device-1")]
+    )
+    manager = cast(CandidateManager, flow._manager)
+    manager.credentials = claimed
+    claims = _probe_state(hass)[1]
+    claims[claimed.device_id] = (object(), discovery.address, time.monotonic() + 60)
+    fractions: list[float] = []
+    with (
+        patch.object(flow, "async_update_progress", side_effect=fractions.append),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
+        ),
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_not_registered"
+    assert fractions == [1.0]
+
+
 async def test_hint_and_fallback_records_share_progress_total(
     hass: HomeAssistant,
 ) -> None:
