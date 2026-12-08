@@ -3,9 +3,12 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
+from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from custom_components.tuya_ble import device_registry as dr
 from custom_components.tuya_ble import sensor
@@ -14,7 +17,7 @@ from custom_components.tuya_ble.devices import TuyaBLECoordinator, TuyaBLEProduc
 from custom_components.tuya_ble.entity import get_device_product_info
 from custom_components.tuya_ble.sensor import TuyaBLESensor
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
-from tests.conftest import add_dp, build_context, connect, make_credentials
+from tests.conftest import build_context, connect, make_credentials
 
 _UNLOCK_IDS = frozenset({12, 13, 14, 15, 19})
 _UNLOCK_KEYS = {
@@ -76,6 +79,7 @@ def test_fb61_unique_ids_stay_on_the_translation_keys(hass: HomeAssistant) -> No
         assert entity.translation_key == key
         assert entity.unique_id == f"device123-{key}"
         assert mapping.repeat_reports is True
+        assert mapping.restore is True
         assert mapping.repeat_report_dp_ids == _UNLOCK_IDS
 
 
@@ -109,9 +113,92 @@ async def test_mixed_status_dump_does_not_force(hass: HomeAssistant) -> None:
     entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
     _push(device, [(13, 7)])
     forced.clear()
-    _push(device, [(13, 7), (31, 2)])
+    _push(device, [(13, 9), (31, 2)])
     assert entity.native_value == 7
     assert forced == [False]
+
+
+async def test_restart_replay_is_not_published(hass: HomeAssistant) -> None:
+    """The user id restored after a restart is not republished by a status dump."""
+    entity, device, forced = await _listening(
+        hass, "jtmspro", "cwbkvo2r", 13, restored=1.0
+    )
+    _push(device, [(13, 1), (31, 2)])
+    assert entity.native_value == 1.0
+    assert forced == [False]
+    forced.clear()
+    _push(device, [(13, 9), (33, 1), (36, 5)])
+    assert entity.native_value == 1.0
+    assert forced == [False]
+
+
+async def test_first_real_unlock_after_restart_is_published(
+    hass: HomeAssistant,
+) -> None:
+    """An unlock-only packet after a restart replaces the restored user id."""
+    entity, device, forced = await _listening(
+        hass, "jtmspro", "cwbkvo2r", 13, restored=1.0
+    )
+    _push(device, [(13, 4)])
+    assert entity.native_value == 4
+    assert forced == [True]
+
+
+async def test_same_user_unlock_after_restart_is_published(
+    hass: HomeAssistant,
+) -> None:
+    """The same user unlocking after a restart is still an event."""
+    entity, device, forced = await _listening(
+        hass, "jtmspro", "cwbkvo2r", 13, restored=1.0
+    )
+    _push(device, [(13, 1)])
+    assert entity.native_value == 1.0
+    assert forced == [True]
+
+
+async def test_stale_unix_time_is_not_a_live_unlock(hass: HomeAssistant) -> None:
+    """An unlock-only packet timestamped minutes ago is a replay, not a press."""
+    entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    _push(device, [(13, 7)])
+    forced.clear()
+    _push(device, [(13, 8)], timestamp=time.time() - 600)
+    assert entity.native_value == 7
+    assert forced == [False]
+
+
+async def test_fresh_unix_time_is_a_live_unlock(hass: HomeAssistant) -> None:
+    """A current unix event time is published, including over a restored id."""
+    entity, device, forced = await _listening(
+        hass, "jtmspro", "cwbkvo2r", 13, restored=1.0
+    )
+    _push(device, [(13, 3)], timestamp=time.time())
+    assert entity.native_value == 3
+    assert forced == [True]
+
+
+async def test_live_batch_without_a_stored_datapoint_is_ignored(
+    hass: HomeAssistant,
+) -> None:
+    """A batch that names an unlock id with no stored point publishes nothing."""
+    entity, _device, _forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    entity.coordinator.last_updates = (SimpleNamespace(dp_id=13),)  # type: ignore[assignment]
+    entity._apply_repeat_report()
+    assert entity.native_value is None
+    assert entity._attr_force_update is False
+
+
+async def test_fb61_sensor_stays_available_when_the_link_is_down(
+    hass: HomeAssistant,
+) -> None:
+    """A dropped link must not turn the last user id into unavailable."""
+    entity, _device, _forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    entity.coordinator._disconnected = True
+    assert entity.available is True
+    other, _other_device, _other_forced = await _listening(
+        hass, "jtmspro", "dappsdq4", 12
+    )
+    other.coordinator._disconnected = True
+    assert other.available is False
 
 
 async def test_other_unlock_dp_does_not_force_this_sensor(
@@ -148,7 +235,11 @@ def _fb61(
 
 
 async def _listening(
-    hass: HomeAssistant, category: str, product_id: str, dp_id: int
+    hass: HomeAssistant,
+    category: str,
+    product_id: str,
+    dp_id: int,
+    restored: float | None = None,
 ) -> tuple[TuyaBLESensor, TuyaBLEDevice, list[bool]]:
     """Subscribe one real sensor and record force_update at each state write."""
     device, coordinator, _product = build_context(hass)
@@ -161,6 +252,12 @@ async def _listening(
     )
     entity = TuyaBLESensor(hass, coordinator, device, product, mapping)
     entity.hass = hass
+    entity.entity_id = f"sensor.{category}_{product_id}_{dp_id}"
+    if restored is not None:
+        mock_restore_cache_with_extra_data(
+            hass,
+            [(State(entity.entity_id, str(restored)), {"native_value": restored})],
+        )
     forced: list[bool] = []
 
     def _record_write() -> None:
@@ -170,6 +267,8 @@ async def _listening(
     writer.start()
     entity.async_on_remove(writer.stop)
     await entity.async_added_to_hass()
+    if restored is not None:
+        assert entity.native_value == restored
     # The first packet also marks the link connected and writes state before
     # the report batch is visible. Connect first so later assertions see only
     # the data-point packet.
@@ -178,11 +277,22 @@ async def _listening(
     return entity, device, forced
 
 
-def _push(device: TuyaBLEDevice, updates: list[tuple[int, int]]) -> None:
+def _push(
+    device: TuyaBLEDevice,
+    updates: list[tuple[int, int]],
+    timestamp: float = 1000.0,
+) -> None:
     """Deliver one packet of integer data points through the coordinator."""
     points = []
     for dp_id, value in updates:
-        add_dp(device, dp_id, TuyaBLEDataPointType.DT_VALUE, value)
+        device.datapoints.update_from_device(
+            dp_id,
+            timestamp,
+            0,
+            TuyaBLEDataPointType.DT_VALUE,
+            value,
+            None,
+        )
         datapoint = device.datapoints[dp_id]
         assert datapoint is not None
         points.append(datapoint)
