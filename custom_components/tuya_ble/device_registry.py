@@ -76,6 +76,9 @@ class EntityDescriptor:
     max_length: int | None = None
     door_dp_id: int | None = None
     legacy_keys: list[str] | None = None
+    # Identical device reports are new events (for example the same user
+    # unlocking again). Only sensors read this; other platforms reject true.
+    repeat_reports: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
     def resolved_entity_category(self) -> EntityCategory | None:
@@ -151,6 +154,26 @@ class DeviceEntities:
         return None
 
 
+def _parse_repeat_reports(platform: str, raw: dict[str, Any]) -> bool:
+    """Return a sensor's repeat-report flag, rejecting it anywhere else.
+
+    A repeated identical value is meaningful for some sensors, such as a lock
+    user id. Other platforms have their own event or button entities, so a
+    true flag there would be silently ignored.
+    """
+    if "repeat_reports" not in raw:
+        return False
+    value = raw["repeat_reports"]
+    dp_id = raw.get("dp_id", "?")
+    if not isinstance(value, bool):
+        raise DeviceRegistryError(f"Entity {dp_id} repeat_reports must be a boolean")
+    if value and platform != "sensor":
+        raise DeviceRegistryError(
+            f"Entity {dp_id} repeat_reports is only supported on sensors"
+        )
+    return value
+
+
 def _parse_handlers(platform: str, raw: dict[str, Any]) -> dict[str, Any]:
     """Return an entity's ``handlers`` mapping after validating its roles."""
     handlers_raw = raw.get("handlers", {})
@@ -202,6 +225,7 @@ def _parse_entity(platform: str, raw: dict[str, Any]) -> EntityDescriptor:
             )
     for validator in _PLATFORM_VALIDATORS.get(platform, ()):
         validator(raw)
+    repeat_reports = _parse_repeat_reports(platform, raw)
     return EntityDescriptor(
         platform=platform,
         dp_id=int(raw.get("dp_id", 0)),
@@ -230,6 +254,7 @@ def _parse_entity(platform: str, raw: dict[str, Any]) -> EntityDescriptor:
         door_dp_id=raw.get("door_dp_id"),
         legacy_keys=legacy_keys_raw,
         handlers=dict(handlers_raw),
+        repeat_reports=repeat_reports,
         extra={
             k: v for k, v in raw.items() if k not in _BASE_ENTITY_KEYS and k != "dp_id"
         },
@@ -571,6 +596,7 @@ _BASE_ENTITY_KEYS = {
     "max_length",
     "door_dp_id",
     "legacy_keys",
+    "repeat_reports",
 }
 
 

@@ -93,6 +93,10 @@ class TuyaBLESensorMapping:
     is_available: TuyaBLESensorIsAvailable = None
     # Descriptor-only fields (such as active_dp_id) for the read handler.
     handler_options: dict[str, Any] = field(default_factory=dict)
+    # Write the state again when this data point is reported with the same
+    # value, but only if the packet contains no other data points.
+    repeat_reports: bool = False
+    repeat_report_dp_ids: frozenset[int] = field(default_factory=frozenset)
 
 
 @dataclass
@@ -131,8 +135,19 @@ def _sensor_description(desc: EntityDescriptor) -> SensorEntityDescription:
     )
 
 
-def _build_sensor_mapping(desc: EntityDescriptor) -> TuyaBLESensorMapping:
-    """Construct a sensor mapping from a registry descriptor."""
+def _build_sensor_mapping(
+    desc: EntityDescriptor,
+    repeat_report_dp_ids: frozenset[int] | None = None,
+) -> TuyaBLESensorMapping:
+    """Construct a sensor mapping from a registry descriptor.
+
+    ``repeat_report_dp_ids`` is every opted-in data point of the product. A
+    lone descriptor stands in for that set with its own id.
+    """
+    if repeat_report_dp_ids is None:
+        repeat_report_dp_ids = (
+            frozenset({desc.dp_id}) if desc.repeat_reports else frozenset()
+        )
     return TuyaBLESensorMapping(
         dp_id=desc.dp_id,
         description=_sensor_description(desc),
@@ -147,6 +162,8 @@ def _build_sensor_mapping(desc: EntityDescriptor) -> TuyaBLESensorMapping:
         unit_dp_id=desc.extra.get("unit_dp_id"),
         is_available=desc.resolved_handler("when"),
         handler_options=dict(desc.extra),
+        repeat_reports=desc.repeat_reports,
+        repeat_report_dp_ids=repeat_report_dp_ids,
     )
 
 
@@ -162,8 +179,11 @@ def _build_mapping() -> dict[str, TuyaBLECategorySensorMapping]:
             TuyaBLECategorySensorMapping(products={}),
         )
         assert category_mapping.products is not None
+        repeat_report_dp_ids = frozenset(
+            desc.dp_id for desc in descriptors if desc.repeat_reports
+        )
         category_mapping.products[device_entities.product_id] = [
-            _build_sensor_mapping(desc) for desc in descriptors
+            _build_sensor_mapping(desc, repeat_report_dp_ids) for desc in descriptors
         ]
     return result
 
@@ -293,7 +313,27 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
             datapoint = self.device.datapoints[self._mapping.dp_id]
             if datapoint:
                 self._update_from_datapoint(datapoint)
+        # Home Assistant drops a state write whose value did not change.
+        # Opted-in sensors still publish that write when the packet is only
+        # repeat-report data points, so the same user unlocking again runs
+        # automations. A mixed status dump leaves the flag off.
+        self._attr_force_update = self._repeat_report_should_force()
         self.async_write_ha_state()
+        self._attr_force_update = False
+
+    def _repeat_report_should_force(self) -> bool:
+        """Return whether this batch is a repeat of an opted-in data point.
+
+        The data point has to be in the batch, and every data point in the
+        batch has to be opted in. An empty batch is not a repeat, and neither
+        is a status dump that also carries battery, volume or other readings.
+        """
+        if not self._mapping.repeat_reports:
+            return False
+        dp_ids = {update.dp_id for update in self._coordinator.last_updates}
+        return self._mapping.dp_id in dp_ids and dp_ids.issubset(
+            self._mapping.repeat_report_dp_ids
+        )
 
     @callback
     def _update_from_datapoint(self, datapoint: TuyaBLEDataPoint) -> None:
