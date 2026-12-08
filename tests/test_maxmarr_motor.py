@@ -140,6 +140,22 @@ async def test_maxmarr_battery_and_optional_work_state(hass: HomeAssistant) -> N
     assert battery.native_value == 30
 
 
+async def test_maxmarr_cover_work_state_fills_in_a_continue_report(
+    hass: HomeAssistant,
+) -> None:
+    """DP7, whose options are opening/closing, refines a continue control report."""
+    device, coordinator, product = _context(hass)
+    entity = cover.TuyaBLECover(
+        hass, coordinator, device, product, cover.get_mapping_by_device(device)[0]
+    )
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 3)  # continue
+    add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, 1)  # closing
+    entity._update_state_from_datapoints()  # pylint: disable=protected-access
+    assert entity.is_closing
+    assert not entity.is_opening
+
+
 @pytest.mark.parametrize("fault", [b"\x00", b"\x01", b"\x00\x00"])
 async def test_maxmarr_motor_fault_bitmap(hass: HomeAssistant, fault: bytes) -> None:
     """Zero bitmap payloads are healthy rather than truthy byte strings."""

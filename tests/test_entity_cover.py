@@ -31,7 +31,14 @@ from custom_components.tuya_ble.tuya_ble import (
 )
 from custom_components.tuya_ble.tuya_ble.exceptions import TuyaBLEDeviceError
 from custom_components.tuya_ble.tuya_ble.manager import TuyaBLEDeviceCredentials
-from tests.conftest import add_dp, build_context, connect, make_credentials, make_device
+from tests.conftest import (
+    add_dp,
+    build_context,
+    connect,
+    make_credentials,
+    make_device,
+    make_product_info,
+)
 from tests.test_protocol_v4 import klv, report
 from tests.test_v4_compatibility import RUNTIME_CONNECT, ProfileFirmware
 
@@ -45,6 +52,7 @@ def _make_entity(
     position_set_dp_id: int = 2,
     position_dp_id: int = 3,
     tilt_dp_id: int = 0,
+    inverted: bool = False,
 ) -> TuyaBLECover:
     """Build a cover entity."""
     mapping = cover.TuyaBLECoverMapping(
@@ -53,6 +61,7 @@ def _make_entity(
         position_set_dp_id=position_set_dp_id,
         position_dp_id=position_dp_id,
         tilt_dp_id=tilt_dp_id,
+        inverted=inverted,
     )
     entity = cover.TuyaBLECover(hass, coordinator, device, product, mapping)
     entity.hass = hass
@@ -403,6 +412,133 @@ async def test_position_open_clears_opening(hass: HomeAssistant) -> None:
     add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 0)  # raw 0 -> HA 100
     entity._update_state_from_datapoints()
     assert entity.is_opening is False
+
+
+# --- End-of-travel state flips (issue #261) ---
+
+
+def _report_position(
+    entity: TuyaBLECover,
+    device: TuyaBLEDevice,
+    ha_position: int,
+    state: int,
+    work_state: int | None = None,
+) -> None:
+    """Replay one coordinator report of position, control and work state."""
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 100 - ha_position)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, state)
+    if work_state is not None:
+        add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, work_state)
+    entity._update_state_from_datapoints()
+
+
+@pytest.mark.parametrize("work_state_dp", [None, 7])
+async def test_closing_never_reports_opening_at_the_end(
+    hass: HomeAssistant, work_state_dp: int | None
+) -> None:
+    """A contradictory open report at the closed end must not flip the state."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=work_state_dp)
+    )
+
+    _report_position(entity, device, 100, 2, work_state_dp and 1)
+    assert not entity.is_opening
+    _report_position(entity, device, 50, 2, work_state_dp and 1)
+    assert entity.is_closing
+    assert not entity.is_opening
+    _report_position(entity, device, 0, 0, work_state_dp and 0)
+    assert entity.is_closed
+    assert not entity.is_opening
+    assert not entity.is_closing
+
+
+@pytest.mark.parametrize("work_state_dp", [None, 7])
+async def test_opening_never_reports_closing_at_the_end(
+    hass: HomeAssistant, work_state_dp: int | None
+) -> None:
+    """A contradictory close report at the open end must not flip the state."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=work_state_dp)
+    )
+
+    _report_position(entity, device, 0, 0, work_state_dp and 0)
+    assert not entity.is_closing
+    _report_position(entity, device, 50, 0, work_state_dp and 0)
+    assert entity.is_opening
+    assert not entity.is_closing
+    _report_position(entity, device, 100, 2, work_state_dp and 1)
+    assert not entity.is_opening
+    assert not entity.is_closing
+    assert entity.current_cover_position == 100
+
+
+@pytest.mark.parametrize(("work_state", "opening"), [(0, True), (1, False)])
+async def test_work_state_direction_fills_in_when_control_has_none(
+    hass: HomeAssistant, work_state: int, opening: bool
+) -> None:
+    """An opening/closing work state refines a continue report."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=7)
+    )
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 3)  # continue
+    add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, work_state)
+    entity._update_state_from_datapoints()
+    assert entity.is_opening is opening
+    assert entity.is_closing is not opening
+
+
+async def test_work_state_is_ignored_without_a_direction_report(
+    hass: HomeAssistant,
+) -> None:
+    """A missing or unknown work state leaves the control state alone."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=7)
+    )
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 3)
+    entity._update_state_from_datapoints()
+    assert not entity.is_opening
+    assert not entity.is_closing
+    add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, 5)
+    entity._update_state_from_datapoints()
+    assert not entity.is_opening
+    assert not entity.is_closing
+
+
+async def test_inverted_work_state_is_swapped(hass: HomeAssistant) -> None:
+    """Inverted covers reverse the work-state enum together with the rest."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass,
+        device,
+        coordinator,
+        make_product_info(cover_work_state=7),
+        inverted=True,
+    )
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 3)
+    add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, 0)  # opening on the device
+    entity._update_state_from_datapoints()
+    assert entity.is_closing
+    assert not entity.is_opening
+
+
+async def test_work_state_lookup_needs_a_product_descriptor(
+    hass: HomeAssistant,
+) -> None:
+    """A product without a descriptor has no work-state DP to read."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, TuyaBLEProductInfo())
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 3)
+    entity._update_state_from_datapoints()
+    assert not entity.is_opening
+    assert not entity.is_closing
 
 
 # --- Tilt ---

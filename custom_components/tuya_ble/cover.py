@@ -148,6 +148,7 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._control_command_lock = asyncio.Lock()
         self._control_command_pending = False
         self._control_report_revision = 0
+        self._last_position: int | None = None
 
     @property
     def supported_features(self) -> CoverEntityFeature:
@@ -192,18 +193,17 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
 
     def _update_state_from_datapoints(self) -> None:
         """Read current datapoint values and update entity attributes."""
+        position_delta: int | None = None
+        if self._mapping.position_dp_id != 0:
+            position_delta = self._update_position_from_datapoint()
+
         if self._mapping.state_dp_id != 0:
             datapoint = self.device.datapoints[self._mapping.state_dp_id]
             if datapoint is not None and (
                 not self._control_command_pending
                 or datapoint.report_revision != self._control_report_revision
             ):
-                self._attr_is_opening, self._attr_is_closing = self._state_from_value(
-                    self._convert_state(int(datapoint.value))
-                )
-
-        if self._mapping.position_dp_id != 0:
-            self._update_position_from_datapoint()
+                self._update_movement_state(position_delta, int(datapoint.value))
 
         if self._mapping.tilt_dp_id != 0:
             datapoint = self.device.datapoints[self._mapping.tilt_dp_id]
@@ -212,17 +212,83 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
                     (int(datapoint.value) - 1) / 9 * 100
                 )
 
-    def _update_position_from_datapoint(self) -> None:
-        """Update position and derived state from the position datapoint."""
+    def _update_position_from_datapoint(self) -> int | None:
+        """Update position and return its change since the previous report."""
         datapoint = self.device.datapoints[self._mapping.position_dp_id]
         if datapoint is None:
-            return
-        self._attr_current_cover_position = self._convert_position(int(datapoint.value))
-        self._attr_is_closed = self._attr_current_cover_position == 0
-        if self._attr_is_closed:
-            self._attr_is_closing = False
-        if self._attr_current_cover_position == 100:
+            return None
+        position = self._convert_position(int(datapoint.value))
+        previous = self._last_position
+        self._last_position = position
+        self._attr_current_cover_position = position
+        self._attr_is_closed = position == 0
+        if position in (0, 100):
             self._attr_is_opening = False
+            self._attr_is_closing = False
+        if previous is None or position == previous:
+            return None
+        return position - previous
+
+    def _update_movement_state(self, position_delta: int | None, state: int) -> None:
+        """Set opening/closing from the strongest evidence available.
+
+        A position change cannot be flipped by one contradictory control
+        report, and at an end stop the position is authoritative. A stop
+        report always settles the movement. Otherwise the control state, then
+        a cover work state that really means opening/closing, is used.
+        """
+        if self._last_position in (0, 100):
+            self._attr_is_opening = False
+            self._attr_is_closing = False
+            return
+        converted_state = self._convert_state(state)
+        if converted_state == 1:
+            self._attr_is_opening = False
+            self._attr_is_closing = False
+            return
+        if position_delta:
+            self._attr_is_opening = position_delta > 0
+            self._attr_is_closing = position_delta < 0
+            return
+        self._attr_is_opening, self._attr_is_closing = self._state_from_value(
+            converted_state
+        )
+        work_state = self._work_state_direction()
+        if work_state is not None:
+            self._attr_is_opening, self._attr_is_closing = work_state
+
+    def _work_state_direction(self) -> tuple[bool, bool] | None:
+        """Return the direction reported by a cover work-state DP, if any."""
+        dp_id = self._cover_work_state_dp_id()
+        if dp_id == 0:
+            return None
+        datapoint = self.device.datapoints[dp_id]
+        if datapoint is None:
+            return None
+        work_state = int(datapoint.value)
+        if self._mapping.inverted and work_state in (0, 1):
+            work_state = 1 - work_state
+        if work_state == 0:
+            return (True, False)
+        if work_state == 1:
+            return (False, True)
+        return None
+
+    def _cover_work_state_dp_id(self) -> int:
+        """Return the DP that reports opening/closing for this product, if any.
+
+        ``cover_work_state`` is also used for standby/learning enums, so only a
+        descriptor whose options are exactly opening/closing qualifies.
+        """
+        if self._product.entities is None:
+            return 0
+        for descriptor in self._product.entities.get("sensor"):
+            if (
+                descriptor.translation_key == "cover_work_state"
+                and descriptor.options == ["opening", "closing"]
+            ):
+                return descriptor.dp_id
+        return 0
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""

@@ -50,13 +50,14 @@ async def test_cover_descriptor_positions(
         coordinator.async_update_listeners()
     assert entity.current_cover_position == position
     assert entity.is_closed is (position == 0)
-    assert entity.is_opening is (position != 100)
+    # An end stop is authoritative: a state report alone starts no movement.
+    assert entity.is_opening is (position == 27)
 
     state = 0 if product_id == "cq7xquhj" else 2
     add_dp(device, 1, mapping.state_dp_type, state)
     with patch.object(entity, "async_write_ha_state"):
         coordinator.async_update_listeners()
-    assert entity.is_closing is (position != 0)
+    assert entity.is_closing is (position == 27)
     with patch.object(device, "send_datapoints", new_callable=AsyncMock) as send:
         await entity.async_set_cover_position(**{ATTR_POSITION: position})
     send.assert_awaited_once_with([mapping.position_set_dp_id])
