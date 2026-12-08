@@ -310,6 +310,63 @@ async def _confirm_key_set(
         return
 
 
+def _ensure_key_datapoints(device: TuyaBLEDevice, dp_ids: tuple[int, ...]) -> None:
+    """Create the key data points the device has not reported yet."""
+    for dp_id in dp_ids:
+        if device.datapoints[dp_id] is None:
+            device.datapoints.get_or_create(dp_id, TuyaBLEDataPointType.DT_RAW, b"")
+
+
+async def _install_key(
+    lock: TuyaBLELock,
+    dp_id: int,
+    disconnected: asyncio.Event,
+    code: str,
+    timestamp: int,
+) -> None:
+    """Drain abandoned replies, write DP 60 and require its confirmation."""
+    device = lock.device
+    await _drain_abandoned_replies(device, dp_id)
+    set_key = device.datapoints[dp_id]
+    after_revision = set_key.report_revision if set_key is not None else 0
+    await _write(
+        lock, dp_id, TuyaBLEDataPointType.DT_RAW, _key_set_message(code, timestamp)
+    )
+    await _confirm_key_set(device, dp_id, after_revision, disconnected)
+
+
+async def _install_key_and_replay(
+    lock: TuyaBLELock,
+    set_key_dp_id: int,
+    unlock_key_dp_id: int,
+    locked: bool,
+    code: str,
+    timestamp: int,
+) -> None:
+    """Install and confirm a one-time key, then replay it as a command.
+
+    The disconnect event covers the whole sequence and is registered before
+    the DP 60 write, so a drop after its acknowledgement is reported as a
+    disconnect, not a timeout. It is removed in ``finally`` on success,
+    failure and cancellation alike.
+    """
+    device = lock.device
+    disconnected = asyncio.Event()
+    unregister = device.register_disconnected_callback(disconnected.set)
+    try:
+        await _install_key(lock, set_key_dp_id, disconnected, code, timestamp)
+        await _write(
+            lock,
+            unlock_key_dp_id,
+            TuyaBLEDataPointType.DT_RAW,
+            _key_command(locked, code),
+        )
+    except BLE_CONNECTION_EXCEPTIONS as err:
+        raise _key_error("lock_key_command_failed") from err
+    finally:
+        unregister()
+
+
 @requires_dp_ids("set_key_dp_id", "unlock_key_dp_id")
 async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
     """Install a one-time key, confirm it, then send its command.
@@ -322,35 +379,13 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
     device = lock.device
     set_key_dp_id = lock.descriptor_dp_id("set_key_dp_id")
     unlock_key_dp_id = lock.descriptor_dp_id("unlock_key_dp_id")
-    for dp_id in (set_key_dp_id, unlock_key_dp_id):
-        if device.datapoints[dp_id] is None:
-            device.datapoints.get_or_create(dp_id, TuyaBLEDataPointType.DT_RAW, b"")
+    _ensure_key_datapoints(device, (set_key_dp_id, unlock_key_dp_id))
     code = _key_code()
     timestamp = int(dt_util.utcnow().timestamp())
     async with _key_lock(device):
-        disconnected = asyncio.Event()
-        unregister = device.register_disconnected_callback(disconnected.set)
-        try:
-            await _drain_abandoned_replies(device, set_key_dp_id)
-            set_key = device.datapoints[set_key_dp_id]
-            after_revision = set_key.report_revision if set_key is not None else 0
-            await _write(
-                lock,
-                set_key_dp_id,
-                TuyaBLEDataPointType.DT_RAW,
-                _key_set_message(code, timestamp),
-            )
-            await _confirm_key_set(device, set_key_dp_id, after_revision, disconnected)
-            await _write(
-                lock,
-                unlock_key_dp_id,
-                TuyaBLEDataPointType.DT_RAW,
-                _key_command(locked, code),
-            )
-        except BLE_CONNECTION_EXCEPTIONS as err:
-            raise _key_error("lock_key_command_failed") from err
-        finally:
-            unregister()
+        await _install_key_and_replay(
+            lock, set_key_dp_id, unlock_key_dp_id, locked, code, timestamp
+        )
 
 
 # --- lock write handlers ----------------------------------------------------
