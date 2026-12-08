@@ -461,7 +461,9 @@ class TuyaBLEDataPoints:
         """
         datapoint = self._datapoints.get(dp_id)
         if datapoint is not None:
-            for report in reversed(datapoint.reports):
+            # Oldest first: a later unrelated reply must not raise the revision
+            # past an earlier reply the caller has not consumed yet.
+            for report in datapoint.reports:
                 if report.report_revision > after_revision:
                     return report
         waiter = _ReportWaiter(

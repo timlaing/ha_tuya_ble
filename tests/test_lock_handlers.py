@@ -14,7 +14,7 @@ import asyncio
 import base64
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 from bleak.exc import BleakError
@@ -39,7 +39,13 @@ from custom_components.tuya_ble.devices import (
 )
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDataPointType
 from custom_components.tuya_ble.tuya_ble.manager import TuyaBLEDeviceCredentials
-from tests.conftest import EntityDevice, FakeBLEManager, add_dp, make_status_device
+from tests.conftest import (
+    EntityDevice,
+    FakeBleakClient,
+    FakeBLEManager,
+    add_dp,
+    make_status_device,
+)
 
 # member id 1 | FFFF | check code | 01 | time | 0000 (synthetic)
 MEMBER1_CHECK = base64.b64encode(
@@ -812,6 +818,29 @@ async def test_passwordless_key_batched_reply(
 
 
 @pytest.mark.usefixtures("registry")
+async def test_passwordless_key_batched_mixed_member_reply(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An earlier member-7 success is consumed before a later unrelated reply."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    entity, device = _lock(hass, "testkey")
+    sent: list[list[int]] = []
+
+    async def send(datapoint_ids: list[int]) -> None:
+        sent.append(datapoint_ids)
+        if datapoint_ids == [60]:
+            # The expected member's success arrives first, another member's
+            # reply second, both in one packet.
+            add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+            add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x09")
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    await entity.async_unlock()
+    assert sent == [[60], [61]]
+
+
+@pytest.mark.usefixtures("registry")
 async def test_passwordless_key_disconnect_aborts(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -828,6 +857,57 @@ async def test_passwordless_key_disconnect_aborts(
     assert [ids for ids, _ in writes] == [[60]]
     assert not device.datapoints._report_waiters
     await entity.coordinator.async_shutdown()
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_disconnect_during_write_aborts(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A drop right after the DP 60 write is a disconnect, not a timeout.
+
+    The write acknowledgement can arrive just before the link drops, so the
+    write still returns successfully. The confirmation must observe that
+    disconnect instead of waiting out its whole deadline.
+    """
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    entity, device = _lock(hass, "testkey")
+    sent: list[list[int]] = []
+
+    async def send(datapoint_ids: list[int]) -> None:
+        sent.append(datapoint_ids)
+        if datapoint_ids == [60]:
+            device._fire_disconnected_callbacks()  # pylint: disable=protected-access
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_disconnected"
+    assert sent == [[60]]
+    await entity.coordinator.async_shutdown()
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_keeps_on_demand_link_open(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The idle timer cannot close the link before the confirmation deadline."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.4)
+    entity, device = _lock(hass, "testkey")
+    device._idle_disconnect_delay = 0.1
+    client = FakeBleakClient()
+    device._client = cast(Any, client)
+    device._is_paired = True
+    device._note_activity()
+    _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    # Four idle delays later the link is still up: the wait kept it active.
+    assert device._client is client
+    assert client.is_connected
+    await device.stop()
 
 
 @pytest.mark.usefixtures("registry")

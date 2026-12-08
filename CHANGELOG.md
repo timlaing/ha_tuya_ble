@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
-- **Bluetooth Cabinet Lock (`ms` / `gumrixyt`, #263, experimental)**: activate the one-time key in the DP 60 payload (an explicit validity flag followed by the two-byte member ID, instead of a three-byte member ID whose leading zero read as invalid) and send DP 60 alone, wait for its successful reply for the expected member, then send the DP 61 lock/unlock command alone. Concurrent lock and Open calls for one device no longer interleave, and a missing, rejected, malformed or unrelated key reply now raises a translated error instead of silently leaving the latch closed. The key payloads and generated code stay out of logs and diagnostics.
+- **Bluetooth Cabinet Lock (`ms` / `gumrixyt`, #263, experimental)**: activate the one-time key in the DP 60 payload (an explicit validity flag followed by the two-byte member ID, instead of a three-byte member ID whose leading zero read as invalid) and send DP 60 alone, wait for its successful reply for the expected member, then send the DP 61 lock/unlock command alone. Replies for an unrelated member are ignored while waiting for the expected member, and that wait can time out. Concurrent lock and Open calls for one device no longer interleave, and a missing, rejected or malformed key reply now raises a translated error instead of silently leaving the latch closed. The key payloads and generated code stay out of logs and diagnostics.
 
 ## [2.11.0] - 2026-12-07
 

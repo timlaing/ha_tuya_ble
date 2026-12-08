@@ -205,28 +205,37 @@ async def _wait_for_report_or_disconnect(
 
 
 async def _confirm_key_set(
-    device: TuyaBLEDevice, dp_id: int, after_revision: int
+    device: TuyaBLEDevice,
+    dp_id: int,
+    after_revision: int,
+    disconnected: asyncio.Event,
 ) -> None:
     """Require a fresh successful DP 60 reply for the expected member.
 
     A reply is fresh only when its report revision is newer than the one
     recorded before the write. A reply for another member is ignored, and the
     wait ends early when the device disconnects instead of running out the
-    timeout on a dead link.
+    timeout on a dead link. The on-demand idle timer is refreshed while
+    waiting, so an idle link is not closed before the reply or the timeout.
     """
-    deadline = asyncio.get_running_loop().time() + _KEY_REPLY_TIMEOUT
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _KEY_REPLY_TIMEOUT
+    idle_delay = device.idle_disconnect_delay
     while True:
-        disconnected = asyncio.Event()
-        unregister = device.register_disconnected_callback(disconnected.set)
-        try:
-            report = await _wait_for_report_or_disconnect(
-                device.datapoints, dp_id, after_revision, deadline, disconnected
-            )
-        finally:
-            unregister()
+        device._note_activity()  # pylint: disable=protected-access
+        wait_until = deadline
+        if idle_delay is not None:
+            # A report wait is not GATT traffic, so the transport does not look
+            # busy: refresh in slices shorter than the idle delay.
+            wait_until = min(deadline, loop.time() + idle_delay / 2)
+        report = await _wait_for_report_or_disconnect(
+            device.datapoints, dp_id, after_revision, wait_until, disconnected
+        )
         if report is None:
             if disconnected.is_set():
                 raise _key_error("lock_key_disconnected")
+            if loop.time() < deadline:
+                continue
             raise _key_error("lock_key_setup_timeout")
         after_revision = report.report_revision
         reply = _key_reply(report)
@@ -258,6 +267,8 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
     code = _key_code()
     timestamp = int(dt_util.utcnow().timestamp())
     async with _key_lock(device):
+        disconnected = asyncio.Event()
+        unregister = device.register_disconnected_callback(disconnected.set)
         try:
             set_key = device.datapoints[set_key_dp_id]
             after_revision = set_key.report_revision if set_key is not None else 0
@@ -267,7 +278,7 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
                 TuyaBLEDataPointType.DT_RAW,
                 _key_set_message(code, timestamp),
             )
-            await _confirm_key_set(device, set_key_dp_id, after_revision)
+            await _confirm_key_set(device, set_key_dp_id, after_revision, disconnected)
             await _write(
                 lock,
                 unlock_key_dp_id,
@@ -276,6 +287,8 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
             )
         except BLE_CONNECTION_EXCEPTIONS as err:
             raise _key_error("lock_key_command_failed") from err
+        finally:
+            unregister()
 
 
 # --- lock write handlers ----------------------------------------------------
