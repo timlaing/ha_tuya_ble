@@ -808,3 +808,70 @@ def test_update_from_device_returns_datapoint(
     )
     assert updated is created
     assert updated.value == 44
+
+
+# --------------------------------------------------------------------------
+# Waiting for device reports
+# --------------------------------------------------------------------------
+
+
+async def test_wait_for_report_returns_an_existing_newer_report(
+    datapoints: TuyaBLEDataPoints,
+) -> None:
+    """A reply that arrived before the wait started is not missed."""
+    datapoints.update_from_device(
+        5, 0.0, 0, TuyaBLEDataPointType.DT_RAW, b"reply", b"reply"
+    )
+    report = await datapoints.async_wait_for_report(5)
+    assert report.reported_value == b"reply"
+
+
+async def test_wait_for_report_skips_older_reports(
+    datapoints: TuyaBLEDataPoints,
+) -> None:
+    """Only reports newer than the snapshot satisfy the wait."""
+    datapoints.update_from_device(
+        5, 0.0, 0, TuyaBLEDataPointType.DT_RAW, b"old", b"old"
+    )
+    datapoint = datapoints[5]
+    assert datapoint is not None
+    task = asyncio.create_task(
+        datapoints.async_wait_for_report(5, after_revision=datapoint.report_revision)
+    )
+    await asyncio.sleep(0)
+    assert not task.done()
+    datapoints.update_from_device(
+        5, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"new", b"new"
+    )
+    assert (await task).reported_value == b"new"
+
+
+async def test_wait_for_report_resolves_every_concurrent_waiter(
+    datapoints: TuyaBLEDataPoints,
+) -> None:
+    """One report satisfies all waits registered for that data point."""
+    first = asyncio.create_task(datapoints.async_wait_for_report(5))
+    second = asyncio.create_task(datapoints.async_wait_for_report(5))
+    await asyncio.sleep(0)
+    datapoints.update_from_device(
+        5, 0.0, 0, TuyaBLEDataPointType.DT_RAW, b"reply", b"reply"
+    )
+    # The waiters stay registered until their callers resume.
+    datapoints.update_from_device(
+        5, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"later", b"later"
+    )
+    assert (await first).reported_value == b"reply"
+    assert (await second).reported_value == b"reply"
+    assert not datapoints._report_waiters  # pylint: disable=protected-access
+
+
+async def test_wait_for_report_cancellation_cleans_up(
+    datapoints: TuyaBLEDataPoints,
+) -> None:
+    """Cancelling the caller removes its waiter."""
+    task = asyncio.create_task(datapoints.async_wait_for_report(5))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not datapoints._report_waiters  # pylint: disable=protected-access

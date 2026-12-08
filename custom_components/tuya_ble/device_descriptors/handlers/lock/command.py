@@ -7,14 +7,17 @@ awaits the data point write, so a rejected command fails the service call.
 
 from __future__ import annotations
 
+import asyncio
 from secrets import randbelow
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
+from weakref import WeakKeyDictionary
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from ....const import DOMAIN
 from ....tuya_ble import (
+    BLE_CONNECTION_EXCEPTIONS,
     TuyaBLEDataPointType,
     build_stored_check_unlock_command,
     build_timestamped_unlock_command,
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
     from ....button import TuyaBLEButton
     from ....entity import TuyaBLEEntity, TuyaBLEProductInfo
     from ....lock import TuyaBLELock
+    from ....tuya_ble import TuyaBLEDataPoints, TuyaBLEDevice, TuyaBLEReport
 
 
 async def _write(
@@ -87,17 +91,43 @@ async def _stored_check_command(entity: TuyaBLEEntity) -> bytes:
 # --- passwordless key pair -------------------------------------------------
 # The standard Tuya BLE lock model uses DP 60 (remote_no_pd_setkey) to install
 # a short-lived 8-digit key and DP 61 (remote_no_dp_key) to replay it in an
-# unlock/lock command. The wire layout and the one-time member-7 code are the
-# documented tuya-local implementation (make-all/tuya-local lock.py and its
-# devices/README.md). The generated code and both payloads are secrets: they
-# are never logged, and descriptors using these handlers mark both DPs as
+# unlock/lock command. The wire layout follows the Tuya BLE lock data point
+# reference: DP 60 is an activation flag, the member id, the validity window,
+# the number of uses and the ASCII key; DP 61 is the action, the member id,
+# the key and the unlocking method. The latch only releases when DP 60 is sent
+# alone and its reply confirms the key for the expected member, and DP 61 is
+# sent after that. The generated code and both payloads are secrets: they are
+# never logged, and descriptors using these handlers mark both DPs as
 # sensitive.
 
 _KEY_MEMBER_ID = 7
+_KEY_ACTIVATION_VALID = 1
 _KEY_SOURCE_UNKNOWN = 0
 _KEY_USES = 1
 _KEY_VALIDITY_WINDOW = 300
 _KEY_CODE_LIMIT = 100_000_000
+# How long to wait for the DP 60 reply after its write was acknowledged.
+_KEY_REPLY_TIMEOUT = 10.0
+
+# Serializes whole key sequences per device: a concurrent lock/Open call must
+# not install its key between another call's DP 60 and DP 61.
+_KEY_LOCKS: WeakKeyDictionary[TuyaBLEDevice, asyncio.Lock] = WeakKeyDictionary()
+
+
+def _key_lock(device: TuyaBLEDevice) -> asyncio.Lock:
+    """Return the lock that serializes one-time key sequences for *device*."""
+    lock = _KEY_LOCKS.get(device)
+    if lock is None:
+        lock = asyncio.Lock()
+        _KEY_LOCKS[device] = lock
+    return lock
+
+
+def _key_error(translation_key: str) -> HomeAssistantError:
+    """Build a translated error for a failed one-time key command."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN, translation_key=translation_key
+    )
 
 
 def _key_code() -> str:
@@ -106,9 +136,15 @@ def _key_code() -> str:
 
 
 def _key_set_message(code: str, timestamp: int) -> bytes:
-    """Build the DP 60 installation message for *code* at *timestamp*."""
+    """Build the DP 60 installation message for *code* at *timestamp*.
+
+    The first byte is the activation flag, not part of a wider member id: a
+    zero there marks the key invalid and the lock ignores the following
+    command.
+    """
     return (
-        _KEY_MEMBER_ID.to_bytes(3, "big")
+        _KEY_ACTIVATION_VALID.to_bytes(1, "big")
+        + _KEY_MEMBER_ID.to_bytes(2, "big")
         + (timestamp - _KEY_VALIDITY_WINDOW).to_bytes(4, "big")
         + (timestamp + _KEY_VALIDITY_WINDOW).to_bytes(4, "big")
         + _KEY_USES.to_bytes(2, "big")
@@ -127,9 +163,92 @@ def _key_command(locked: bool, code: str) -> bytes:
     )
 
 
+def _key_reply(report: TuyaBLEReport) -> tuple[int, int] | None:
+    """Return ``(result, member id)`` from a DP 60 reply, or None if malformed."""
+    value = report.reported_value
+    if not isinstance(value, bytes) or len(value) < 3:
+        return None
+    return value[0], int.from_bytes(value[1:3], "big")
+
+
+async def _wait_for_report_or_disconnect(
+    datapoints: TuyaBLEDataPoints,
+    dp_id: int,
+    after_revision: int,
+    deadline: float,
+    disconnected: asyncio.Event,
+) -> TuyaBLEReport | None:
+    """Return the next fresh report, or None once *deadline* passes or on disconnect."""
+    waits: list[asyncio.Task[Any]] = [
+        asyncio.ensure_future(
+            datapoints.async_wait_for_report(dp_id, after_revision=after_revision)
+        ),
+        asyncio.ensure_future(disconnected.wait()),
+    ]
+    report_task = waits[0]
+    done: set[asyncio.Future[Any]] = set()
+    try:
+        async with asyncio.timeout_at(deadline):
+            done, _ = await asyncio.wait(
+                waits,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+    except TimeoutError:
+        pass
+    finally:
+        for task in waits:
+            task.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+    if report_task in done:
+        return cast("TuyaBLEReport", report_task.result())
+    return None
+
+
+async def _confirm_key_set(
+    device: TuyaBLEDevice, dp_id: int, after_revision: int
+) -> None:
+    """Require a fresh successful DP 60 reply for the expected member.
+
+    A reply is fresh only when its report revision is newer than the one
+    recorded before the write. A reply for another member is ignored, and the
+    wait ends early when the device disconnects instead of running out the
+    timeout on a dead link.
+    """
+    deadline = asyncio.get_running_loop().time() + _KEY_REPLY_TIMEOUT
+    while True:
+        disconnected = asyncio.Event()
+        unregister = device.register_disconnected_callback(disconnected.set)
+        try:
+            report = await _wait_for_report_or_disconnect(
+                device.datapoints, dp_id, after_revision, deadline, disconnected
+            )
+        finally:
+            unregister()
+        if report is None:
+            if disconnected.is_set():
+                raise _key_error("lock_key_disconnected")
+            raise _key_error("lock_key_setup_timeout")
+        after_revision = report.report_revision
+        reply = _key_reply(report)
+        if reply is None:
+            raise _key_error("lock_key_reply_invalid")
+        result, member = reply
+        if member != _KEY_MEMBER_ID:
+            continue
+        if result != 0:
+            raise _key_error("lock_key_setup_rejected")
+        return
+
+
 @requires_dp_ids("set_key_dp_id", "unlock_key_dp_id")
 async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
-    """Send a one-time key installation and its command in one BLE payload."""
+    """Install a one-time key, confirm it, then send its command.
+
+    DP 60 is sent alone and its reply must confirm the expected member before
+    DP 61 is sent alone: a bundled or unconfirmed command never releases the
+    latch. One call's two steps, and concurrent calls for the same device, run
+    under a per-device lock.
+    """
     device = lock.device
     set_key_dp_id = lock.descriptor_dp_id("set_key_dp_id")
     unlock_key_dp_id = lock.descriptor_dp_id("unlock_key_dp_id")
@@ -138,10 +257,25 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
             device.datapoints.get_or_create(dp_id, TuyaBLEDataPointType.DT_RAW, b"")
     code = _key_code()
     timestamp = int(dt_util.utcnow().timestamp())
-    await device.set_multiple_values({
-        set_key_dp_id: _key_set_message(code, timestamp),
-        unlock_key_dp_id: _key_command(locked, code),
-    })
+    async with _key_lock(device):
+        try:
+            set_key = device.datapoints[set_key_dp_id]
+            after_revision = set_key.report_revision if set_key is not None else 0
+            await _write(
+                lock,
+                set_key_dp_id,
+                TuyaBLEDataPointType.DT_RAW,
+                _key_set_message(code, timestamp),
+            )
+            await _confirm_key_set(device, set_key_dp_id, after_revision)
+            await _write(
+                lock,
+                unlock_key_dp_id,
+                TuyaBLEDataPointType.DT_RAW,
+                _key_command(locked, code),
+            )
+        except BLE_CONNECTION_EXCEPTIONS as err:
+            raise _key_error("lock_key_command_failed") from err
 
 
 # --- lock write handlers ----------------------------------------------------

@@ -10,11 +10,12 @@ modules, then driven through the entity service methods.
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import asyncio
 import base64
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from bleak.exc import BleakError
 from freezegun.api import FrozenDateTimeFactory
@@ -24,6 +25,9 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from custom_components.tuya_ble import button, device_registry, lock
+from custom_components.tuya_ble.device_descriptors.handlers.lock import (
+    command as lock_command,
+)
 from custom_components.tuya_ble.device_registry import (
     DeviceRegistry,
     DeviceRegistryError,
@@ -238,12 +242,45 @@ def _command(member: bytes, code: bytes) -> bytes:
 
 def _key_set(code: bytes, timestamp: int) -> bytes:
     return (
-        b"\x00\x00\x07"
+        b"\x01\x00\x07"
         + (timestamp - 300).to_bytes(4, "big")
         + (timestamp + 300).to_bytes(4, "big")
         + b"\x00\x01"
         + code
     )
+
+
+def _answer_key_writes(
+    device: EntityDevice,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    set_key_reply: bytes | None = b"\x00\x00\x07",
+    command_reply: bytes | None = None,
+) -> list[tuple[list[int], dict[int, Any]]]:
+    """Record each key write with its values and reply to the configured DPs."""
+    writes: list[tuple[list[int], dict[int, Any]]] = []
+
+    async def send(datapoint_ids: list[int]) -> None:
+        writes.append((
+            list(datapoint_ids),
+            {dp_id: _value(device, dp_id) for dp_id in datapoint_ids},
+        ))
+        if datapoint_ids == [60] and set_key_reply is not None:
+            add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, set_key_reply)
+        if datapoint_ids == [61] and command_reply is not None:
+            add_dp(device, 61, TuyaBLEDataPointType.DT_RAW, command_reply)
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    return writes
+
+
+async def _wait_for_report_waiter(device: EntityDevice) -> None:
+    """Yield until the key sequence is waiting for a device report."""
+    for _ in range(100):
+        if device.datapoints._report_waiters:  # pylint: disable=protected-access
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the key sequence never waited for a report")
 
 
 def _key_command(action: int, code: bytes) -> bytes:
@@ -608,16 +645,19 @@ async def test_stored_check_rejects_bad_check(
     assert not device.sent
 
 
-# --- passwordless key pair (#220) --------------------------------------------
+# --- passwordless key pair (#220, #263) --------------------------------------
 
 
 @pytest.mark.usefixtures("registry")
 async def test_passwordless_key_commands_and_unknown_state(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One-time key installation and command are sent atomically on DP 60/61."""
+    """DP 60 is confirmed before DP 61 is sent, one key at a time."""
     freezer.move_to(NOW)
     entity, device = _lock(hass, "testkey")
+    writes = _answer_key_writes(device, monkeypatch)
     assert get_product_info_by_ids("jtmspro", "testkey").sensitive_dp_ids == {60, 61}
     assert entity.supported_features == LockEntityFeature.OPEN
     assert entity.is_locked is None
@@ -627,37 +667,226 @@ async def test_passwordless_key_commands_and_unknown_state(
         return_value=12345678,
     ):
         await entity.async_lock()
-    assert device.sent == [[60, 61]]
-    assert _value(device, 60) == _key_set(b"12345678", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(0, b"12345678")
+    assert [ids for ids, _ in writes] == [[60], [61]]
+    assert writes[0][1][60] == _key_set(b"12345678", 0x6AD8EB64)
+    assert writes[1][1][61] == _key_command(0, b"12345678")
     add_dp(device, 61, TuyaBLEDataPointType.DT_RAW, b"reported-command")
     assert entity.is_locked is None
 
+    writes.clear()
     with patch(
         "custom_components.tuya_ble.device_descriptors.handlers.lock.command.randbelow",
         return_value=87654321,
     ):
         await entity.async_unlock()
         await entity.async_open()
-    assert device.sent == [[60, 61], [60, 61], [60, 61]]
-    assert _value(device, 60) == _key_set(b"87654321", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(1, b"87654321")
+    assert [ids for ids, _ in writes] == [[60], [61], [60], [61]]
+    assert writes[0][1][60] == _key_set(b"87654321", 0x6AD8EB64)
+    assert writes[1][1][61] == _key_command(1, b"87654321")
+    assert writes[2][1][60] == _key_set(b"87654321", 0x6AD8EB64)
+    assert writes[3][1][61] == _key_command(1, b"87654321")
     assert entity.is_locked is None
 
 
 @pytest.mark.usefixtures("registry")
 async def test_passwordless_key_write_failure_rolls_back(
     hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A rejected bulk write leaves neither key data point with a stale value."""
+    """A rejected write leaves neither key data point with a stale value."""
     entity, device = _lock(hass, "testkey")
-    with (
-        patch.object(device, "send_datapoints", side_effect=BleakError("x")),
-        pytest.raises(BleakError),
-    ):
+    monkeypatch.setattr(
+        device, "send_datapoints", AsyncMock(side_effect=BleakError("x"))
+    )
+    with pytest.raises(HomeAssistantError) as err:
         await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_command_failed"
     assert _value(device, 60) == b""
     assert _value(device, 61) == b""
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_setup_rejected(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rejected DP 60 reply fails the call and never sends DP 61."""
+    entity, device = _lock(hass, "testkey")
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=b"\x01\x00\x07")
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_rejected"
+    assert [ids for ids, _ in writes] == [[60]]
+    assert not device.datapoints._report_waiters
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_malformed_reply(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A truncated DP 60 reply fails instead of being read as success."""
+    entity, device = _lock(hass, "testkey")
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=b"\x00\x00")
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_reply_invalid"
+    assert [ids for ids, _ in writes] == [[60]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_setup_timeout(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing DP 60 reply times out instead of sending DP 61."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    entity, device = _lock(hass, "testkey")
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    assert [ids for ids, _ in writes] == [[60]]
+    assert not device.datapoints._report_waiters
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_ignores_unrelated_replies(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale or other-member DP 60 reply never confirms the key setup."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    entity, device = _lock(hass, "testkey")
+    add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=b"\x00\x00\x09")
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    assert [ids for ids, _ in writes] == [[60]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_ignores_command_reply(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A DP 61 invalid-key report does not confirm the DP 60 key setup."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    entity, device = _lock(hass, "testkey")
+    sent: list[list[int]] = []
+
+    async def send(datapoint_ids: list[int]) -> None:
+        sent.append(datapoint_ids)
+        if datapoint_ids == [60]:
+            add_dp(device, 61, TuyaBLEDataPointType.DT_RAW, b"\x02\x00\x07")
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    assert sent == [[60]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_batched_reply(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A DP 60 reply arriving in a batch with other reports still confirms it."""
+    entity, device = _lock(hass, "testkey")
+    sent: list[list[int]] = []
+
+    async def send(datapoint_ids: list[int]) -> None:
+        sent.append(datapoint_ids)
+        if datapoint_ids == [60]:
+            # One device packet can carry several data points, and a data
+            # point can even appear twice in it.
+            add_dp(device, 8, TuyaBLEDataPointType.DT_VALUE, 88)
+            add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+            add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    await entity.async_unlock()
+    assert sent == [[60], [61]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_disconnect_aborts(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A disconnect while waiting for DP 60 fails the call and cleans up."""
+    entity, device = _lock(hass, "testkey")
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    task = asyncio.create_task(entity.async_unlock())
+    await _wait_for_report_waiter(device)
+    device._fire_disconnected_callbacks()  # pylint: disable=protected-access
+    with pytest.raises(HomeAssistantError) as err:
+        await task
+    assert err.value.translation_key == "lock_key_disconnected"
+    assert [ids for ids, _ in writes] == [[60]]
+    assert not device.datapoints._report_waiters
+    await entity.coordinator.async_shutdown()
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_concurrent_calls_do_not_interleave(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent lock and Open calls run their DP 60/61 pairs one at a time."""
+    entity, device = _lock(hass, "testkey")
+    order: list[str] = []
+    active = 0
+    peak = 0
+
+    async def send(datapoint_ids: list[int]) -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            order.append(f"{datapoint_ids[0]}:start")
+            # Without the per-device lock the concurrent call would run here.
+            await asyncio.sleep(0)
+            if datapoint_ids == [60]:
+                add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+            order.append(f"{datapoint_ids[0]}:end")
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(device, "send_datapoints", send)
+    await asyncio.gather(entity.async_unlock(), entity.async_open())
+    assert peak == 1
+    assert order == [
+        "60:start",
+        "60:end",
+        "61:start",
+        "61:end",
+        "60:start",
+        "60:end",
+        "61:start",
+        "61:end",
+    ]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_cancellation_cleans_up(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling the wait removes it and releases the per-device lock."""
+    entity, device = _lock(hass, "testkey")
+    _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    task = asyncio.create_task(entity.async_unlock())
+    await _wait_for_report_waiter(device)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not device.datapoints._report_waiters
+
+    _answer_key_writes(device, monkeypatch)
+    await entity.async_open()
 
 
 @pytest.mark.parametrize("missing", ["set_key_dp_id", "unlock_key_dp_id"])

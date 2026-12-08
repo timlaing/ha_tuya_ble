@@ -877,6 +877,21 @@
     },
     "ble_unlock_check_invalid": {
       "message": "The stored Bluetooth unlock check for this lock is not valid. Choose Refresh the lock unlock check in the integration options. Log in again with the QR code first if requested."
+    },
+    "lock_key_command_failed": {
+      "message": "The lock did not confirm the one-time key command. Check the lock before trying again, as it may already have moved."
+    },
+    "lock_key_setup_timeout": {
+      "message": "The lock did not confirm the one-time key setup in time. Check the lock and try again."
+    },
+    "lock_key_setup_rejected": {
+      "message": "The lock rejected the one-time key setup. Check the lock and try again."
+    },
+    "lock_key_reply_invalid": {
+      "message": "The lock sent an unrecognised one-time key reply. Check the lock and try again."
+    },
+    "lock_key_disconnected": {
+      "message": "The lock disconnected during the one-time key command. Check the connection and try again."
     }
   },
   "issues": {

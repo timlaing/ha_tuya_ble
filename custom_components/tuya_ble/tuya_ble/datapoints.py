@@ -47,6 +47,14 @@ class TuyaBLEReport:
     reported_value: bytes | bool | int | str | None
 
 
+@dataclass
+class _ReportWaiter:
+    """A pending wait for a report newer than a known revision."""
+
+    after_revision: int
+    future: asyncio.Future[TuyaBLEReport]
+
+
 class TuyaBLEDataPoint:
     """Represents a single data point from a Tuya BLE device."""
 
@@ -344,6 +352,9 @@ class TuyaBLEDataPoints:
         # Serializes writes: a second write must not snapshot the first one's
         # unconfirmed optimistic value (issue #116).
         self._write_lock = asyncio.Lock()
+        # One-shot waits for the next device report on a data point, keyed by
+        # dp id. They observe reports, never local writes.
+        self._report_waiters: dict[int, list[_ReportWaiter]] = {}
         self._sensitive_ids: frozenset[int] = frozenset()
 
     @property
@@ -411,13 +422,60 @@ class TuyaBLEDataPoints:
         dp = self._datapoints.get(dp_id)
         if dp:
             dp.update_from_device(timestamp, flags, dp_type, value, raw_value)
-            return dp
-        _LOGGER.debug("Data point %s created from device update", dp_id)
-        new_dp = TuyaBLEDataPoint(
-            self, dp_id, timestamp, flags, dp_type, value, raw_value
+        else:
+            _LOGGER.debug("Data point %s created from device update", dp_id)
+            dp = TuyaBLEDataPoint(
+                self, dp_id, timestamp, flags, dp_type, value, raw_value
+            )
+            self._datapoints[dp_id] = dp
+        self._resolve_report_waiters(dp)
+        return dp
+
+    def _resolve_report_waiters(self, datapoint: TuyaBLEDataPoint) -> None:
+        """Resolve waits satisfied by the newest report of *datapoint*."""
+        waiters = self._report_waiters.get(datapoint.dp_id)
+        if not waiters:
+            return
+        report = datapoint.reports[-1]
+        for waiter in waiters:
+            # A waiter stays registered until its caller resumes, so a second
+            # report in the same batch must not resolve it again.
+            if waiter.future.done():
+                continue
+            waiter.future.set_result(report)
+
+    async def async_wait_for_report(
+        self,
+        dp_id: int,
+        *,
+        after_revision: int = 0,
+    ) -> TuyaBLEReport:
+        """Wait for a device report on *dp_id* newer than *after_revision*.
+
+        Local writes never advance the report revision, so a caller can
+        snapshot it before sending a command and then wait for the device's
+        reply without matching its own optimistic value. A report that already
+        arrived (for example while the command was being sent) is returned
+        immediately. The wait is deregistered when it is resolved, times out
+        or is cancelled, so no waiter outlives its caller.
+        """
+        datapoint = self._datapoints.get(dp_id)
+        if datapoint is not None:
+            for report in reversed(datapoint.reports):
+                if report.report_revision > after_revision:
+                    return report
+        waiter = _ReportWaiter(
+            after_revision, asyncio.get_running_loop().create_future()
         )
-        self._datapoints[dp_id] = new_dp
-        return new_dp
+        self._report_waiters.setdefault(dp_id, []).append(waiter)
+        try:
+            return await waiter.future
+        finally:
+            waiters = self._report_waiters.get(dp_id)
+            if waiters is not None:
+                waiters.remove(waiter)
+                if not waiters:
+                    del self._report_waiters[dp_id]
 
     async def update_from_user(self, dp_id: int) -> None:
         """Handle a user-initiated data point update."""

@@ -179,4 +179,9 @@ def test_english_labels_and_exception_object(filename: str) -> None:
         "option_not_settable",
         "ble_unlock_check_missing",
         "ble_unlock_check_invalid",
+        "lock_key_command_failed",
+        "lock_key_setup_timeout",
+        "lock_key_setup_rejected",
+        "lock_key_reply_invalid",
+        "lock_key_disconnected",
     }

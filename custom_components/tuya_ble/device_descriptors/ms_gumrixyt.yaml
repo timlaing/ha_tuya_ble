@@ -3,6 +3,9 @@
 # DP 60/61 are the standard passwordless key pair (remote_no_pd_setkey /
 # remote_no_dp_key); DP 61 carries the one-time unlock command, not a bolt
 # report, so the lock's state stays unknown.
+# Issue 263: DP 60 starts with a 1-byte activation flag (1 = valid) and a
+# 2-byte member ID. It must be sent alone and confirmed for that member
+# before DP 61 is sent, or the latch never releases.
 category: ms
 product_id: gumrixyt
 device_name: Smart Lock
