@@ -7,13 +7,15 @@ through ``DeviceRegistry.load`` and built into entities by the platform
 modules, then driven through the entity service methods.
 """
 
-# pylint: disable=protected-access
+# pylint: disable=protected-access,too-many-lines
 from __future__ import annotations
 
 import asyncio
 import base64
 from datetime import UTC, datetime
+import logging
 from pathlib import Path
+import time
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
@@ -754,6 +756,99 @@ async def test_passwordless_key_setup_timeout(
     assert err.value.translation_key == "lock_key_setup_timeout"
     assert [ids for ids, _ in writes] == [[60]]
     assert not device.datapoints._report_waiters
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_discards_late_reply_from_abandoned_sequence(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A late DP 60 success from a timed-out sequence never confirms the next one."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr(lock_command, "_DRAIN_QUIET_PERIOD", 0.2)
+    monkeypatch.setattr(lock_command, "_DRAIN_BUDGET", 0.6)
+    entity, device = _lock(hass, "testkey")
+
+    writes = _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    with pytest.raises(HomeAssistantError) as err:
+        await entity.async_unlock()
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    assert [ids for ids, _ in writes] == [[60]]
+
+    # The abandoned sequence's success reply arrives while the next sequence
+    # is draining, and is discarded instead of confirming its key.
+    writes.clear()
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(entity.async_unlock())
+        await _wait_for_report_waiter(device)
+        add_dp(device, 60, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07")
+        with pytest.raises(HomeAssistantError) as err:
+            await task
+    assert err.value.translation_key == "lock_key_setup_timeout"
+    assert [ids for ids, _ in writes] == [[60]]
+    assert "Discarding late key reply: result 0, member 7, 3 bytes" in caplog.text
+
+    # A fresh reply to the new DP 60 write lets the sequence complete.
+    writes = _answer_key_writes(device, monkeypatch)
+    await entity.async_unlock()
+    assert [ids for ids, _ in writes] == [[60], [61]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_drain_respects_budget(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The drain gives up at its total budget when no report arrives."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    # A quiet period longer than the budget must not extend the drain.
+    monkeypatch.setattr(lock_command, "_DRAIN_QUIET_PERIOD", 1.0)
+    monkeypatch.setattr(lock_command, "_DRAIN_BUDGET", 0.1)
+    entity, device = _lock(hass, "testkey")
+
+    _answer_key_writes(device, monkeypatch, set_key_reply=None)
+    with pytest.raises(HomeAssistantError):
+        await entity.async_unlock()
+
+    writes = _answer_key_writes(device, monkeypatch)
+    started = time.monotonic()
+    await entity.async_unlock()
+    assert time.monotonic() - started < 0.9
+    assert [ids for ids, _ in writes] == [[60], [61]]
+
+
+@pytest.mark.usefixtures("registry")
+async def test_passwordless_key_drain_logs_metadata_only(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Discarded replies are logged without their payload or the key code."""
+    monkeypatch.setattr(lock_command, "_KEY_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr(lock_command, "_DRAIN_QUIET_PERIOD", 0.05)
+    monkeypatch.setattr(lock_command, "_DRAIN_BUDGET", 0.2)
+    monkeypatch.setattr(lock_command, "randbelow", lambda _limit: 12345678)
+    entity, device = _lock(hass, "testkey")
+    device.datapoints.sensitive_ids = {60, 61}
+
+    with caplog.at_level(logging.DEBUG):
+        _answer_key_writes(device, monkeypatch, set_key_reply=None)
+        with pytest.raises(HomeAssistantError):
+            await entity.async_unlock()
+
+        # The late reply repeats the generated code after the result and member.
+        add_dp(
+            device,
+            60,
+            TuyaBLEDataPointType.DT_RAW,
+            b"\x00\x00\x07" + b"12345678",
+        )
+        with pytest.raises(HomeAssistantError):
+            await entity.async_unlock()
+
+    assert "Discarding late key reply: result 0, member 7, 11 bytes" in caplog.text
+    assert "12345678" not in caplog.text
 
 
 @pytest.mark.usefixtures("registry")

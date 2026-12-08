@@ -8,6 +8,7 @@ awaits the data point write, so a rejected command fails the service call.
 from __future__ import annotations
 
 import asyncio
+import logging
 from secrets import randbelow
 from typing import TYPE_CHECKING, Any, cast
 from weakref import WeakKeyDictionary
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
     from ....entity import TuyaBLEEntity, TuyaBLEProductInfo
     from ....lock import TuyaBLELock
     from ....tuya_ble import TuyaBLEDataPoints, TuyaBLEDevice, TuyaBLEReport
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def _write(
@@ -112,6 +115,14 @@ _KEY_REPLY_TIMEOUT = 10.0
 # Serializes whole key sequences per device: a concurrent lock/Open call must
 # not install its key between another call's DP 60 and DP 61.
 _KEY_LOCKS: WeakKeyDictionary[TuyaBLEDevice, asyncio.Lock] = WeakKeyDictionary()
+# The DP 60 reply carries no code or write sequence, so a reply to an abandoned
+# sequence can confirm a later one. Remember the report revision a failed
+# confirmation gave up at, so the next sequence can drain anything newer first.
+_ABANDONED_REVISIONS: WeakKeyDictionary[TuyaBLEDevice, int] = WeakKeyDictionary()
+# Bound the best-effort drain: stop after this long without a report, and never
+# spend more than the total budget.
+_DRAIN_QUIET_PERIOD = 1.0
+_DRAIN_BUDGET = 3.0
 
 
 def _key_lock(device: TuyaBLEDevice) -> asyncio.Lock:
@@ -204,6 +215,54 @@ async def _wait_for_report_or_disconnect(
     return None
 
 
+def _log_discarded_reply(report: TuyaBLEReport) -> None:
+    """Log a discarded DP 60 reply's metadata, never its payload."""
+    value = report.reported_value
+    length = len(value) if isinstance(value, bytes) else 0
+    reply = _key_reply(report)
+    if reply is None:
+        _LOGGER.debug("Discarding late key reply: malformed, %s bytes", length)
+        return
+    result, member = reply
+    _LOGGER.debug(
+        "Discarding late key reply: result %s, member %s, %s bytes",
+        result,
+        member,
+        length,
+    )
+
+
+async def _drain_abandoned_replies(device: TuyaBLEDevice, dp_id: int) -> None:
+    """Discard DP 60 replies left queued by an abandoned key sequence.
+
+    A late reply is indistinguishable from a fresh one by its content, so it
+    is consumed here, before the next sequence snapshots the report revision.
+    Waits at most one quiet period per report within an overall budget. Best
+    effort: a failure is logged and never stops the new sequence.
+    """
+    abandoned = _ABANDONED_REVISIONS.get(device)
+    if abandoned is None:
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _DRAIN_BUDGET
+    after_revision = abandoned
+    try:
+        while (remaining := deadline - loop.time()) > 0:
+            try:
+                async with asyncio.timeout(min(_DRAIN_QUIET_PERIOD, remaining)):
+                    report = await device.datapoints.async_wait_for_report(
+                        dp_id, after_revision=after_revision
+                    )
+            except TimeoutError:
+                break
+            after_revision = report.report_revision
+            _log_discarded_reply(report)
+    except Exception:  # pylint: disable=broad-except
+        _LOGGER.debug("Draining abandoned key replies failed", exc_info=True)
+    finally:
+        _ABANDONED_REVISIONS.pop(device, None)
+
+
 async def _confirm_key_set(
     device: TuyaBLEDevice,
     dp_id: int,
@@ -233,9 +292,11 @@ async def _confirm_key_set(
         )
         if report is None:
             if disconnected.is_set():
+                _ABANDONED_REVISIONS[device] = after_revision
                 raise _key_error("lock_key_disconnected")
             if loop.time() < deadline:
                 continue
+            _ABANDONED_REVISIONS[device] = after_revision
             raise _key_error("lock_key_setup_timeout")
         after_revision = report.report_revision
         reply = _key_reply(report)
@@ -270,6 +331,7 @@ async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
         disconnected = asyncio.Event()
         unregister = device.register_disconnected_callback(disconnected.set)
         try:
+            await _drain_abandoned_replies(device, set_key_dp_id)
             set_key = device.datapoints[set_key_dp_id]
             after_revision = set_key.report_revision if set_key is not None else 0
             await _write(
