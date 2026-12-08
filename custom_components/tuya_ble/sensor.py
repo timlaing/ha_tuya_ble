@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
+import time
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -43,6 +44,10 @@ from .util import resolve_unit
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_STRENGTH_DP_ID = -1
+# Arrival-time stamps and small counters are not event times. A unix time
+# older than this is a replay of an earlier unlock, not a press happening now.
+_EVENT_TIME_FLOOR = 1_577_836_800  # 2020-01-01 UTC
+_REPEAT_REPORT_MAX_AGE = 120.0
 
 
 ICON_BATTERY = "mdi:battery"
@@ -93,8 +98,8 @@ class TuyaBLESensorMapping:
     is_available: TuyaBLESensorIsAvailable = None
     # Descriptor-only fields (such as active_dp_id) for the read handler.
     handler_options: dict[str, Any] = field(default_factory=dict)
-    # Write the state again when this data point is reported with the same
-    # value, but only if the packet contains no other data points.
+    # Publish this data point only from a packet that contains no other
+    # data points, including when the value is unchanged.
     repeat_reports: bool = False
     repeat_report_dp_ids: frozenset[int] = field(default_factory=frozenset)
 
@@ -304,36 +309,75 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
             self.entity_description.key,
         )
 
+    @property
+    def available(self) -> bool:
+        """True when coordinator is connected and the availability predicate passes.
+
+        A repeat-report sensor stays available while the link is down. Going
+        unavailable and back would change the state from the last user id to
+        ``unavailable`` and then to that id again, which an unlock automation
+        cannot tell from a real unlock.
+        """
+        if self._mapping.repeat_reports:
+            return True
+        result = super().available
+        if result and self._mapping.is_available is not None:
+            result = self._mapping.is_available(self, self._product)
+        return result
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Invoke the mapping getter or read the datapoint."""
-        if self._mapping.getter is not None:
+        self._attr_force_update = False
+        if self._mapping.repeat_reports:
+            self._apply_repeat_report()
+        elif self._mapping.getter is not None:
             self._mapping.getter(self)
         else:
             datapoint = self.device.datapoints[self._mapping.dp_id]
             if datapoint:
                 self._update_from_datapoint(datapoint)
-        # Home Assistant drops a state write whose value did not change.
-        # Opted-in sensors still publish that write when the packet is only
-        # repeat-report data points, so the same user unlocking again runs
-        # automations. A mixed status dump leaves the flag off.
-        self._attr_force_update = self._repeat_report_should_force()
         self.async_write_ha_state()
         self._attr_force_update = False
 
+    def _apply_repeat_report(self) -> None:
+        """Publish a live unlock, and ignore a status dump or an old replay.
+
+        The status command's own reply is only a result byte. The values come
+        back as the same datapoint reports as a live push, so a dump is the
+        packet that also carries other data points. A report whose timestamp is
+        a unix time older than ``_REPEAT_REPORT_MAX_AGE`` is a replay of an
+        earlier event. Arrival-time stamps are current and are not treated as
+        stale.
+        """
+        if not self._repeat_report_should_force():
+            return
+        datapoint = self.device.datapoints[self._mapping.dp_id]
+        if datapoint is None or self._report_is_stale(datapoint):
+            return
+        self._update_from_datapoint(datapoint)
+        self._attr_force_update = True
+
     def _repeat_report_should_force(self) -> bool:
-        """Return whether this batch is a repeat of an opted-in data point.
+        """Return whether this batch is only opted-in data points.
 
         The data point has to be in the batch, and every data point in the
         batch has to be opted in. An empty batch is not a repeat, and neither
-        is a status dump that also carries battery, volume or other readings.
+        is a status dump that also carries volume, lock settings or anything
+        else.
         """
-        if not self._mapping.repeat_reports:
-            return False
         dp_ids = {update.dp_id for update in self._coordinator.last_updates}
         return self._mapping.dp_id in dp_ids and dp_ids.issubset(
             self._mapping.repeat_report_dp_ids
         )
+
+    @staticmethod
+    def _report_is_stale(datapoint: TuyaBLEDataPoint) -> bool:
+        """Return whether a unix event time is too old to be a live unlock."""
+        timestamp = datapoint.timestamp
+        if timestamp < _EVENT_TIME_FLOOR:
+            return False
+        return time.time() - timestamp > _REPEAT_REPORT_MAX_AGE
 
     @callback
     def _update_from_datapoint(self, datapoint: TuyaBLEDataPoint) -> None:
@@ -371,14 +415,6 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
             and 0 <= datapoint.value < len(self._mapping.icons)
         ):
             self._attr_icon = self._mapping.icons[datapoint.value]
-
-    @property
-    def available(self) -> bool:
-        """True when coordinator is connected and the availability predicate passes."""
-        result = super().available
-        if result and self._mapping.is_available is not None:
-            result = self._mapping.is_available(self, self._product)
-        return result
 
     def set_native_value(self, value: str | float | int | None) -> None:
         """Set the native value of the sensor."""
