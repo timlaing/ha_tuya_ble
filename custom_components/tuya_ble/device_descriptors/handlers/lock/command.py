@@ -7,8 +7,10 @@ awaits the data point write, so a rejected command fails the service call.
 
 from __future__ import annotations
 
+import asyncio
 from secrets import randbelow
 from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from ....button import TuyaBLEButton
     from ....entity import TuyaBLEEntity, TuyaBLEProductInfo
     from ....lock import TuyaBLELock
+    from ....tuya_ble import TuyaBLEDataPoint, TuyaBLEDevice, TuyaBLEReport
 
 
 async def _write(
@@ -88,9 +91,10 @@ async def _stored_check_command(entity: TuyaBLEEntity) -> bytes:
 # The standard Tuya BLE lock model uses DP 60 (remote_no_pd_setkey) to install
 # a short-lived 8-digit key and DP 61 (remote_no_dp_key) to replay it in an
 # unlock/lock command. The wire layout and the one-time member-7 code are the
-# documented tuya-local implementation (make-all/tuya-local lock.py and its
-# devices/README.md). The generated code and both payloads are secrets: they
-# are never logged, and descriptors using these handlers mark both DPs as
+# documented tuya-local implementation, with the activation flag corrected
+# against Tuya's Bluetooth lock specification (issue #263). The generated
+# code and both payloads are secrets: they are never logged, and descriptors
+# using these handlers mark both DPs as
 # sensitive.
 
 _KEY_MEMBER_ID = 7
@@ -98,6 +102,11 @@ _KEY_SOURCE_UNKNOWN = 0
 _KEY_USES = 1
 _KEY_VALIDITY_WINDOW = 300
 _KEY_CODE_LIMIT = 100_000_000
+_KEY_SETUP_TIMEOUT = 10
+_KEY_SETUP_FAILED = "Cabinet key setup failed; command was not sent."
+_KEYED_COMMAND_LOCKS: WeakKeyDictionary[TuyaBLEDevice, asyncio.Lock] = (
+    WeakKeyDictionary()
+)
 
 
 def _key_code() -> str:
@@ -108,7 +117,8 @@ def _key_code() -> str:
 def _key_set_message(code: str, timestamp: int) -> bytes:
     """Build the DP 60 installation message for *code* at *timestamp*."""
     return (
-        _KEY_MEMBER_ID.to_bytes(3, "big")
+        b"\x01"  # Activate the key; zero invalidates it.
+        + _KEY_MEMBER_ID.to_bytes(2, "big")
         + (timestamp - _KEY_VALIDITY_WINDOW).to_bytes(4, "big")
         + (timestamp + _KEY_VALIDITY_WINDOW).to_bytes(4, "big")
         + _KEY_USES.to_bytes(2, "big")
@@ -127,21 +137,126 @@ def _key_command(locked: bool, code: str) -> bytes:
     )
 
 
+def _key_setup_result(report: TuyaBLEReport) -> bool | None:
+    """Classify an exact wire reply without exposing or normalizing its bytes."""
+    value = report.reported_value
+    if report.dp_type != TuyaBLEDataPointType.DT_RAW or not isinstance(value, bytes):
+        return False
+    if len(value) != 3:
+        return False
+    if value[1:] != _KEY_MEMBER_ID.to_bytes(2, "big"):
+        return None
+    return value[0] == 0
+
+
+class _KeySetupReply:
+    """Consume fresh immutable replies, including repeated DPs in one packet."""
+
+    def __init__(self, datapoint: TuyaBLEDataPoint) -> None:
+        self.dp_id = datapoint.dp_id
+        self.revision = datapoint.report_revision
+        self.result: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.connection_lost = False
+        self.active = False
+
+    def begin(self, datapoint: TuyaBLEDataPoint) -> None:
+        """Baseline only after the setup acquires the shared datapoint write lock."""
+        self.ensure_connected()
+        self.revision = datapoint.report_revision
+        self.active = True
+
+    def ensure_connected(self) -> None:
+        """Reject a sequence interrupted by a disconnect, even after acceptance."""
+        if self.connection_lost:
+            raise HomeAssistantError(_KEY_SETUP_FAILED)
+
+    def receive(self, points: list[TuyaBLEDataPoint]) -> None:
+        """Ignore unrelated points and consume each report snapshot only once."""
+        if not self.active:
+            return
+        for point in points:
+            if point.dp_id == self.dp_id:
+                self._receive_reports(point)
+
+    def _receive_reports(self, point: TuyaBLEDataPoint) -> None:
+        for report in point.reports:
+            if self.result.done():
+                return
+            if report.report_revision <= self.revision:
+                continue
+            self.revision = report.report_revision
+            accepted = _key_setup_result(report)
+            if accepted is not None:
+                self.result.set_result(accepted)
+
+    def disconnected(self) -> None:
+        """Fail a pending setup promptly if its connection is lost."""
+        self.connection_lost = True
+        if not self.result.done():
+            self.result.set_result(False)
+
+
+async def _send_keyed_pair(
+    device: TuyaBLEDevice,
+    datapoint: TuyaBLEDataPoint,
+    payload: bytes,
+    command: dict[int, bytes | bool | int | str],
+) -> None:
+    """Confirm setup and monitor disconnects through both queued writes."""
+    reply = _KeySetupReply(datapoint)
+
+    def setup_values() -> dict[int, bytes | bool | int | str]:
+        reply.begin(datapoint)
+        return {datapoint.dp_id: payload}
+
+    def command_values() -> dict[int, bytes | bool | int | str]:
+        reply.ensure_connected()
+        return command
+
+    remove_report = device.register_callback(reply.receive)
+    remove_disconnect = device.register_disconnected_callback(reply.disconnected)
+    try:
+        await device.set_multiple_values(setup_values)
+        try:
+            accepted = await asyncio.wait_for(reply.result, _KEY_SETUP_TIMEOUT)
+        except TimeoutError:
+            raise HomeAssistantError(
+                "Cabinet key setup was not confirmed; command was not sent."
+            ) from None
+        if not accepted:
+            raise HomeAssistantError(_KEY_SETUP_FAILED)
+        await device.set_multiple_values(command_values)
+    finally:
+        remove_report()
+        remove_disconnect()
+        reply.result.cancel()
+
+
 @requires_dp_ids("set_key_dp_id", "unlock_key_dp_id")
 async def _write_keyed_code(lock: TuyaBLELock, locked: bool) -> None:
-    """Send a one-time key installation and its command in one BLE payload."""
+    """Serialize the entire key/command sequence for each device."""
+    sequence_lock = _KEYED_COMMAND_LOCKS.setdefault(lock.device, asyncio.Lock())
+    async with sequence_lock:
+        await _write_keyed_code_serialized(lock, locked)
+
+
+async def _write_keyed_code_serialized(lock: TuyaBLELock, locked: bool) -> None:
+    """Install a fresh key, confirm it, then send a separate lock command."""
     device = lock.device
     set_key_dp_id = lock.descriptor_dp_id("set_key_dp_id")
     unlock_key_dp_id = lock.descriptor_dp_id("unlock_key_dp_id")
-    for dp_id in (set_key_dp_id, unlock_key_dp_id):
-        if device.datapoints[dp_id] is None:
-            device.datapoints.get_or_create(dp_id, TuyaBLEDataPointType.DT_RAW, b"")
+    device.datapoints.get_or_create(unlock_key_dp_id, TuyaBLEDataPointType.DT_RAW, b"")
     code = _key_code()
     timestamp = int(dt_util.utcnow().timestamp())
-    await device.set_multiple_values({
-        set_key_dp_id: _key_set_message(code, timestamp),
-        unlock_key_dp_id: _key_command(locked, code),
-    })
+    key_point = device.datapoints.get_or_create(
+        set_key_dp_id, TuyaBLEDataPointType.DT_RAW, b""
+    )
+    await _send_keyed_pair(
+        device,
+        key_point,
+        _key_set_message(code, timestamp),
+        {unlock_key_dp_id: _key_command(locked, code)},
+    )
 
 
 # --- lock write handlers ----------------------------------------------------
