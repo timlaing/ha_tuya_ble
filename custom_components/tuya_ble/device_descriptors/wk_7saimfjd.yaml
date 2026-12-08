@@ -20,6 +20,14 @@ entities:
       target_temperature_min: 7.0
       target_temperature_max: 35.0
       target_temperature_step: 0.5
+  sensor:
+    - dp_id: 24
+      translation_key: temperature
+      device_class: temperature
+      unit: "°C"
+      state_class: measurement
+      coefficient: 10.0
+      suggested_display_precision: 1
   number:
     - dp_id: 27
       translation_key: temperature_calibration
