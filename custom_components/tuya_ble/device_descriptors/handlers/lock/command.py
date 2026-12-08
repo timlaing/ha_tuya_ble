@@ -263,6 +263,39 @@ async def _drain_abandoned_replies(device: TuyaBLEDevice, dp_id: int) -> None:
         _ABANDONED_REVISIONS.pop(device, None)
 
 
+async def _wait_for_key_report(
+    device: TuyaBLEDevice,
+    dp_id: int,
+    after_revision: int,
+    disconnected: asyncio.Event,
+    deadline: float,
+) -> TuyaBLEReport:
+    """Wait for the next fresh DP 60 report, refreshing the idle timer.
+
+    The on-demand idle timer only sees GATT traffic, so it is refreshed in
+    slices shorter than its delay while the report is awaited. Raises the
+    translated timeout or disconnect error once the wait cannot continue.
+    """
+    loop = asyncio.get_running_loop()
+    idle_delay = device.idle_disconnect_delay
+    while True:
+        device._note_activity()  # pylint: disable=protected-access
+        wait_until = deadline
+        if idle_delay is not None:
+            wait_until = min(deadline, loop.time() + idle_delay / 2)
+        report = await _wait_for_report_or_disconnect(
+            device.datapoints, dp_id, after_revision, wait_until, disconnected
+        )
+        if report is not None:
+            return report
+        if disconnected.is_set():
+            _ABANDONED_REVISIONS[device] = after_revision
+            raise _key_error("lock_key_disconnected")
+        if loop.time() >= deadline:
+            _ABANDONED_REVISIONS[device] = after_revision
+            raise _key_error("lock_key_setup_timeout")
+
+
 async def _confirm_key_set(
     device: TuyaBLEDevice,
     dp_id: int,
@@ -274,30 +307,13 @@ async def _confirm_key_set(
     A reply is fresh only when its report revision is newer than the one
     recorded before the write. A reply for another member is ignored, and the
     wait ends early when the device disconnects instead of running out the
-    timeout on a dead link. The on-demand idle timer is refreshed while
-    waiting, so an idle link is not closed before the reply or the timeout.
+    timeout on a dead link.
     """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _KEY_REPLY_TIMEOUT
-    idle_delay = device.idle_disconnect_delay
+    deadline = asyncio.get_running_loop().time() + _KEY_REPLY_TIMEOUT
     while True:
-        device._note_activity()  # pylint: disable=protected-access
-        wait_until = deadline
-        if idle_delay is not None:
-            # A report wait is not GATT traffic, so the transport does not look
-            # busy: refresh in slices shorter than the idle delay.
-            wait_until = min(deadline, loop.time() + idle_delay / 2)
-        report = await _wait_for_report_or_disconnect(
-            device.datapoints, dp_id, after_revision, wait_until, disconnected
+        report = await _wait_for_key_report(
+            device, dp_id, after_revision, disconnected, deadline
         )
-        if report is None:
-            if disconnected.is_set():
-                _ABANDONED_REVISIONS[device] = after_revision
-                raise _key_error("lock_key_disconnected")
-            if loop.time() < deadline:
-                continue
-            _ABANDONED_REVISIONS[device] = after_revision
-            raise _key_error("lock_key_setup_timeout")
         after_revision = report.report_revision
         reply = _key_reply(report)
         if reply is None:
