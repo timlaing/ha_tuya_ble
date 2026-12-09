@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning].
 ### Added
 
 - **ESSentials Radiator Thermostat Round Bluetooth (`wkf` / `ftduq25v`)**: Auto/Heat climate with a 5–30 °C target and measured temperature, holiday temperature, temperature correction, open-window detection, child lock and battery, from @dsgnethu's working custom descriptor and the device's cloud schema in #267. Mode DP2 is exposed once, as the climate mode; raw and unknown data points stay unmapped.
+- **8052F Handle Lock (`jtmspro` / `houvhl93`, #271, experimental)**: DP33 automatic-lock mode as the lock and its switch, timestamped DP71 **Open**, battery, raw alarm code, last-used user IDs (disabled by default), and auto-lock delay. DP71 is redacted from logs and diagnostics. The issue's DP list gives no enum order for DP21/31/34 and no DP36 range, so the volume and verification-mode selects are omitted and the alarm shows its raw code until a redacted schema capture confirms them. One hardware unlock test is still needed: if the lock ignores the timestamped command, Open must fall back to the stored-check command (`stored_check_open`, #361).
 
 ### Fixed
 
