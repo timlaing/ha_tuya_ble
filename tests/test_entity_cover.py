@@ -474,6 +474,25 @@ async def test_opening_never_reports_closing_at_the_end(
     assert entity.current_cover_position == 100
 
 
+async def test_position_direction_survives_reprocessing(hass: HomeAssistant) -> None:
+    """Re-processing the same report keeps the direction from the position change."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, make_product_info())
+
+    _report_position(entity, device, 40, 0)
+    _report_position(entity, device, 50, 2)  # position rose while control says closing
+    assert entity.is_opening
+    assert not entity.is_closing
+
+    entity._update_state_from_datapoints()  # same observations, no new report
+    assert entity.is_opening
+    assert not entity.is_closing
+
+    _report_position(entity, device, 50, 2)  # a fresh report at the same position
+    assert entity.is_closing
+    assert not entity.is_opening
+
+
 @pytest.mark.parametrize(("work_state", "opening"), [(0, True), (1, False)])
 async def test_work_state_direction_fills_in_when_control_has_none(
     hass: HomeAssistant, work_state: int, opening: bool
@@ -507,6 +526,22 @@ async def test_work_state_is_ignored_without_a_direction_report(
     add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, 5)
     entity._update_state_from_datapoints()
     assert not entity.is_opening
+    assert not entity.is_closing
+
+
+async def test_work_state_does_not_override_a_control_direction(
+    hass: HomeAssistant,
+) -> None:
+    """A cached work state cannot reverse an explicit opening/closing report."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=7)
+    )
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 50)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 0)  # opening
+    add_dp(device, 7, TuyaBLEDataPointType.DT_ENUM, 1)  # cached closing
+    entity._update_state_from_datapoints()
+    assert entity.is_opening
     assert not entity.is_closing
 
 

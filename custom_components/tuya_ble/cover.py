@@ -149,6 +149,8 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._control_command_pending = False
         self._control_report_revision = 0
         self._last_position: int | None = None
+        self._last_position_revision = -1
+        self._last_position_delta: int | None = None
 
     @property
     def supported_features(self) -> CoverEntityFeature:
@@ -218,24 +220,33 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         if datapoint is None:
             return None
         position = self._convert_position(int(datapoint.value))
-        previous = self._last_position
-        self._last_position = position
         self._attr_current_cover_position = position
         self._attr_is_closed = position == 0
         if position in (0, 100):
             self._attr_is_opening = False
             self._attr_is_closing = False
-        if previous is None or position == previous:
-            return None
-        return position - previous
+        if datapoint.report_revision == self._last_position_revision:
+            # The same report processed again (e.g. when a command completes):
+            # keep the direction derived from the original position change.
+            return self._last_position_delta
+        previous = self._last_position
+        self._last_position = position
+        self._last_position_revision = datapoint.report_revision
+        self._last_position_delta = (
+            position - previous
+            if previous is not None and position != previous
+            else None
+        )
+        return self._last_position_delta
 
     def _update_movement_state(self, position_delta: int | None, state: int) -> None:
         """Set opening/closing from the strongest evidence available.
 
         A position change cannot be flipped by one contradictory control
         report, and at an end stop the position is authoritative. A stop
-        report always settles the movement. Otherwise the control state, then
-        a cover work state that really means opening/closing, is used.
+        report always settles the movement. Otherwise the control state is
+        used, and a cover work state that really means opening/closing fills
+        in only when the control enum has no direction.
         """
         if self._last_position in (0, 100):
             self._attr_is_opening = False
@@ -253,9 +264,10 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._attr_is_opening, self._attr_is_closing = self._state_from_value(
             converted_state
         )
-        work_state = self._work_state_direction()
-        if work_state is not None:
-            self._attr_is_opening, self._attr_is_closing = work_state
+        if not self._attr_is_opening and not self._attr_is_closing:
+            work_state = self._work_state_direction()
+            if work_state is not None:
+                self._attr_is_opening, self._attr_is_closing = work_state
 
     def _work_state_direction(self) -> tuple[bool, bool] | None:
         """Return the direction reported by a cover work-state DP, if any."""
