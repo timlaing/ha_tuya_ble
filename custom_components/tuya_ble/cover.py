@@ -377,15 +377,18 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
                     self._mapping.state_dp_type,
                     1,  # No prior report: start stopped, not optimistically moving.
                 )
+                position_revision = self._last_position_revision
                 self._control_report_revision = datapoint.report_revision
                 self._control_command_pending = True
                 try:
                     await datapoint.set_value(self._convert_state(state))
                 finally:
                     self._control_command_pending = False
-                # A sent command supersedes the last position change; a failed
-                # one keeps it, because the rollback restores the old context.
-                self._last_position_delta = None
+                if self._last_position_revision == position_revision:
+                    # No newer position evidence arrived during the command, so
+                    # it supersedes the old direction. A failed command keeps
+                    # it, because the rollback restores the old context.
+                    self._last_position_delta = None
                 if datapoint.report_revision != self._control_report_revision:
                     self._handle_coordinator_update()
                 else:

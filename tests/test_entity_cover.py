@@ -1,5 +1,5 @@
 """Unit tests for the Tuya BLE cover entity."""
-# pylint: disable=protected-access
+# pylint: disable=protected-access,too-many-lines
 
 from __future__ import annotations
 
@@ -522,6 +522,36 @@ async def test_commands_and_stop_reports_retire_the_cached_direction(
         entity._update_state_from_datapoints()  # unrelated coordinator update
         assert entity.is_closing
         assert not entity.is_opening
+
+
+async def test_pending_command_keeps_position_evidence_from_during_the_send(
+    hass: HomeAssistant,
+) -> None:
+    """A report received while a command is pending survives its completion."""
+    device, coordinator, product = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, product)
+    add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 0)
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 60)  # HA position 40
+    send_started = asyncio.Event()
+    acknowledge = asyncio.Event()
+
+    async def send(_dp_ids: list[int]) -> None:
+        send_started.set()
+        await acknowledge.wait()
+
+    with (
+        patch.object(device, "send_datapoints", new=AsyncMock(side_effect=send)),
+        patch.object(entity, "async_write_ha_state"),
+    ):
+        entity._handle_coordinator_update()
+        command = asyncio.create_task(entity.async_close_cover())
+        await send_started.wait()
+        _report_position(entity, device, 50, 2)  # position rose while closing
+        assert entity.is_opening
+        acknowledge.set()
+        await command
+    assert entity.is_opening
+    assert not entity.is_closing
 
 
 async def test_failed_command_keeps_the_cached_position_direction(
