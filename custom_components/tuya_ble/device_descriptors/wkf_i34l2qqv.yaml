@@ -1,0 +1,86 @@
+# Bluetooth Smart TRV (category wkf, product i34l2qqv), issue #269.
+# The DP list is the reporter's Tuya diagnostic schema (function, status_range
+# and local_strategy), so the types, ranges and enum order are the cloud's:
+#   2  mode               ENUM    auto (only value in the range)
+#   3  work_state         ENUM    closed, opened       HVAC action
+#   4  temp_set           VALUE   5.0-35.0 °C, scale 1, step 0.5
+#   5  temp_current       VALUE   -30.0-100.0 °C, scale 1
+#   6  battery_percentage VALUE   0-100 %
+#   7  child_lock         BOOL
+#   9  upper_temp         VALUE   20.0-35.0 °C, scale 1, step 1.0
+#   10 lower_temp         VALUE   5.0-15.0 °C, scale 1, step 1.0
+#   14 window_check       BOOL
+#   15 window_state       ENUM    closed, opened
+# The reporter's advertisement is FD50 with Security V2 (protocol 4), and an
+# authenticated BLE session has not been verified yet, so reads and writes still
+# need physical testing on the thermostat. Only the schema-evidenced DPs are
+# mapped; no enum option or data-point type is guessed.
+category: wkf
+product_id: i34l2qqv
+device_name: Bluetooth Smart TRV
+model_name: i34l2qqv
+entities:
+  climate:
+    - translation_key: thermostatic_radiator_valve
+      name: Radiator thermostat
+      hvac_mode_dp_id: 2
+      hvac_mode_dp_type: 4 # ENUM, including writes before the first report
+      hvac_modes: [auto]
+      hvac_mode_values: [0]
+      hvac_action_dp_id: 3
+      current_temperature_dp_id: 5
+      current_temperature_coefficient: 10.0
+      target_temperature_dp_id: 4
+      target_temperature_coefficient: 10.0
+      target_temperature_min: 5.0
+      target_temperature_max: 35.0
+      target_temperature_step: 0.5
+  switch:
+    - dp_id: 7
+      translation_key: child_lock
+      icon: mdi:account-lock
+      entity_category: config
+    - dp_id: 14
+      translation_key: window_check
+      icon: mdi:window-closed
+      entity_category: config
+  number:
+    - dp_id: 9
+      name: Upper temperature limit
+      coefficient: 10
+      unit: °C
+      min_value: 20
+      max_value: 35
+      step: 1
+      mode: box
+      entity_category: config
+    - dp_id: 10
+      name: Lower temperature limit
+      coefficient: 10
+      unit: °C
+      min_value: 5
+      max_value: 15
+      step: 1
+      mode: box
+      entity_category: config
+  sensor:
+    - dp_id: 6
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 3
+      translation_key: work_state
+      device_class: enum
+      options:
+        - closed
+        - opened
+      entity_category: diagnostic
+    - dp_id: 15
+      translation_key: window_state
+      device_class: enum
+      options:
+        - closed
+        - opened
+      entity_category: diagnostic

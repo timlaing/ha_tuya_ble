@@ -117,6 +117,7 @@ Additional experimental products:
 
 ## Climate (category_id `wkf`)
 
+- **Experimental** Bluetooth Smart TRV (`i34l2qqv`): Auto mode, target temperature 5–35 °C in 0.5 °C steps (scale 1), measured temperature, heating/idle action from the work state, child lock and window check switches, upper/lower temperature limits, battery, work-state and window-state diagnostics, from the reporter's cloud schema in #269. The FD50/Security V2 handshake and every local read/write still need physical verification on the thermostat.
 - **Experimental** Bluetooth Smart TRV (`llflaywg`): Auto/Heat/Off, explicit Full open select, comfort/eco presets, temperature correction, eco deviation, window detection, child lock, brightness, up/down orientation and read-only diagnostics. Target writes follow the owner code but are not hardware-confirmed; schedules and uncertain writable settings are omitted. See [evidence and hardware acceptance](docs/LLFLAYWG_TRV.md).
 - essentials Radiator Thermostat Round Bluetooth (`ftduq25v`): Auto/Heat, 5–30 °C target temperature, measured temperature, holiday temperature, temperature correction, open-window detection, child lock and battery. Built from the device owner's working custom descriptor and the device's cloud schema in #267.
 
