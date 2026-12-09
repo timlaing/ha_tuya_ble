@@ -34,13 +34,24 @@ def _context(
 
 
 def test_maxmarr_descriptor_metadata_and_dp_coverage() -> None:
-    """Resolve the product and leave calibration/undocumented DPs unmapped."""
+    """Resolve the product and map the evidenced control/state DPs."""
     descriptor = get_registry().get("cl", "mnet9kgf")
     assert descriptor is not None
     assert descriptor.device_name == "Tubular Motor"
     assert descriptor.manufacturer == "Maxmarr"
     assert descriptor.model_name == "mnet9kgf"
-    assert get_mapped_dp_ids("cl", "mnet9kgf") == {1, 2, 3, 5, 7, 12, 13}
+    assert get_mapped_dp_ids("cl", "mnet9kgf") == {
+        1,
+        2,
+        3,
+        5,
+        7,
+        12,
+        13,
+        16,
+        103,
+        105,
+    }
 
 
 @pytest.mark.parametrize("raw_position", [0, 30, 100])
@@ -182,9 +193,9 @@ async def test_maxmarr_motor_direction_read_and_write(
     """The reported Back index and both direction writes use DP5 ENUM."""
     device, coordinator, product = _context(hass)
     mappings = select.get_mapping_by_device(device)
-    assert len(mappings) == 1
-    assert mappings[0].dp_id == 5
-    entity = select.TuyaBLESelect(hass, coordinator, device, product, mappings[0])
+    assert len(mappings) == 4
+    mapping = next(item for item in mappings if item.dp_id == 5)
+    entity = select.TuyaBLESelect(hass, coordinator, device, product, mapping)
     entity.hass = hass
     assert entity.options == ["Forward", "Back"]
     assert entity.entity_category == EntityCategory.CONFIG
@@ -199,3 +210,37 @@ async def test_maxmarr_motor_direction_read_and_write(
     send.assert_awaited_once_with([5])
     add_dp(device, 5, TuyaBLEDataPointType.DT_ENUM, 1 - value)
     assert entity.current_option == entity.options[1 - value]
+
+
+@pytest.mark.parametrize(
+    ("dp_id", "options", "option", "value"),
+    [
+        (16, ["up", "down", "remove_top_bottom"], "down", 1),
+        (103, ["continue", "crawl"], "crawl", 1),
+        (105, ["fast", "medium", "slow"], "slow", 2),
+    ],
+)
+async def test_maxmarr_extended_selects_read_and_write(
+    hass: HomeAssistant,
+    dp_id: int,
+    options: list[str],
+    option: str,
+    value: int,
+) -> None:
+    """Limit setting, run mode and speed from #270 use their schema enum order."""
+    device, coordinator, product = _context(hass)
+    mapping = next(
+        item for item in select.get_mapping_by_device(device) if item.dp_id == dp_id
+    )
+    entity = select.TuyaBLESelect(hass, coordinator, device, product, mapping)
+    entity.hass = hass
+    assert entity.options == options
+    assert entity.entity_category == EntityCategory.CONFIG
+    with patch.object(device, "send_datapoints", new_callable=AsyncMock) as send:
+        entity.select_option(option)
+        await hass.async_block_till_done()
+    datapoint = device.datapoints[dp_id]
+    assert datapoint is not None
+    assert datapoint.dp_type == TuyaBLEDataPointType.DT_ENUM
+    assert datapoint.value == value
+    send.assert_awaited_once_with([dp_id])
