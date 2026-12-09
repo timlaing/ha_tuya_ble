@@ -1,0 +1,26 @@
+# Petoneer Smart Dot (TY011) laser cat toy, Tuya BT3L module, MCU product zaldbxvi.
+# Data points from the module-swap teardown: https://templates.blakadder.com/petoneer_TY011.html
+# DP 102 (manual X/Y, raw) and DP 103 (schedule, raw) are not mapped yet.
+# DP 106 (MCU factory reset) is deliberately not exposed.
+category: dcq
+product_id: rpin4n8q
+entities:
+  switch:
+    - dp_id: 105
+      translation_key: laser
+      name: Laser
+      icon: mdi:laser-pointer
+  select:
+    - dp_id: 104
+      translation_key: play_pattern
+      name: Play pattern
+      icon: mdi:cat
+      options:
+        - "off"
+        - small
+        - medium
+        - large
+      dp_type: 2
+device_name: Smart Dot
+model_name: TY011
+manufacturer: Petoneer
