@@ -493,6 +493,37 @@ async def test_position_direction_survives_reprocessing(hass: HomeAssistant) -> 
     assert not entity.is_opening
 
 
+async def test_commands_and_stop_reports_retire_the_cached_direction(
+    hass: HomeAssistant,
+) -> None:
+    """Old position evidence cannot outlive a stop report or a new command."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, make_product_info())
+    with (
+        patch.object(entity, "async_write_ha_state"),
+        patch.object(device, "send_datapoints", new_callable=AsyncMock),
+    ):
+        _report_position(entity, device, 40, 0)
+        _report_position(entity, device, 50, 2)  # position rose, delta +10
+        assert entity.is_opening
+
+        add_dp(device, 1, TuyaBLEDataPointType.DT_ENUM, 1)  # device stop report
+        entity._update_state_from_datapoints()
+        entity._update_state_from_datapoints()  # unrelated update replays the cache
+        assert not entity.is_opening
+        assert not entity.is_closing
+
+        _report_position(entity, device, 60, 2)  # a new position change
+        assert entity.is_opening
+        await entity.async_stop_cover()
+        await entity.async_close_cover()
+        assert entity.is_closing
+
+        entity._update_state_from_datapoints()  # unrelated coordinator update
+        assert entity.is_closing
+        assert not entity.is_opening
+
+
 @pytest.mark.parametrize(("work_state", "opening"), [(0, True), (1, False)])
 async def test_work_state_direction_fills_in_when_control_has_none(
     hass: HomeAssistant, work_state: int, opening: bool

@@ -254,6 +254,8 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
             return
         converted_state = self._convert_state(state)
         if converted_state == 1:
+            # A stop retires the direction of the last position change.
+            self._last_position_delta = None
             self._attr_is_opening = False
             self._attr_is_closing = False
             return
@@ -377,6 +379,8 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
                 )
                 self._control_report_revision = datapoint.report_revision
                 self._control_command_pending = True
+                # A new command supersedes the direction of the last position change.
+                self._last_position_delta = None
                 try:
                     await datapoint.set_value(self._convert_state(state))
                 finally:
