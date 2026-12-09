@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Added
+
+- **ESSentials Radiator Thermostat Round Bluetooth (`wkf` / `ftduq25v`)**: Auto/Heat climate with a 5–30 °C target and measured temperature, holiday temperature, temperature correction, open-window detection, child lock and battery, from @dsgnethu's working custom descriptor and the device's cloud schema in #267. Mode DP2 is exposed once, as the climate mode; raw and unknown data points stay unmapped.
+
 ### Fixed
 
 - **Blind state flips at the end of travel (#261)**: covers now take their movement direction from a position change first, then from the control and work-state reports, and an end stop always settles the state. One contradictory open/close report from a Maxmarr tubular motor (`cl` / `mnet9kgf`) no longer shows the opposite state just before it corrects itself. The fix assumes the position is authoritative at 0/100 and the device enum order reported in #145; a debug log from the reporter is still wanted to confirm both.

@@ -117,6 +117,7 @@ Additional experimental products:
 ## Climate (category_id `wkf`)
 
 - **Experimental** Bluetooth Smart TRV (`llflaywg`): Auto/Heat/Off, explicit Full open select, comfort/eco presets, temperature correction, eco deviation, window detection, child lock, brightness, up/down orientation and read-only diagnostics. Target writes follow the owner code but are not hardware-confirmed; schedules and uncertain writable settings are omitted. See [evidence and hardware acceptance](docs/LLFLAYWG_TRV.md).
+- essentials Radiator Thermostat Round Bluetooth (`ftduq25v`): Auto/Heat, 5–30 °C target temperature, measured temperature, holiday temperature, temperature correction, open-window detection, child lock and battery. Built from the device owner's working custom descriptor and the device's cloud schema in #267.
 
 ## Heaters (category_id `qn`)
 
