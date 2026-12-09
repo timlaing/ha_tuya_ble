@@ -46,6 +46,7 @@ is how most of the categories below got their first device.
 | `swtz`    | Cooking thermometer (undocumented)         | Cooking thermometers (GRILLMEISTER / SK-T100, BTH08). No category default; each product declares its own probes.                                                                                                    |
 | `sh`      | _not verified_                             | Yieryi BLE-YL01 water quality monitor, experimental read-only gateway-schema subset. No category default; direct BLE operation remains untested.                                                                    |
 | `dr`      | Electric blanket                           | Electric blanket. Goldair Platinum SmartSleep, experimental. No category default.                                                                                                                                   |
+| `xbx`     | _not in Tuya's list_                       | Bluetooth car fridge / cooler box (`boagb65r`). Not in Tuya's published list; the code comes from the device's cloud record. Experimental.                                                                          |
 
 To see the products in a category:
 
@@ -192,6 +193,7 @@ documentation at all, so they have no row here — they are in the table above.
 | `wnykq`       | Smart WiFi IR Remote (undocumented)                                |           |
 | `wsdcg`       | Temperature and humidity sensor                                    |     ✓     |
 | `wxkg`        | Wireless Switch                                                    |           |
+| `xbx`         | Unknown (car fridge in the cloud record)                           |     ✓     |
 | `xdd`         | Ceiling light                                                      |     ✓     |
 | `xfj`         | Ventilation system                                                 |           |
 | `xnyjcn`      | Micro Storage Inverter                                             |           |

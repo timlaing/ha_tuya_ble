@@ -302,6 +302,7 @@ The integration supports a broad range of Tuya BLE devices across the following 
 | Climate (`wk`)                           | Thermostatic radiator valves (TRV)                                        |
 | Climate (`wkf`)                          | Bluetooth Smart TRV `llflaywg` ([experimental](docs/LLFLAYWG_TRV.md))     |
 | Heaters (`qn`)                           | MaXpeedingRods diesel parking heater (experimental)                       |
+| Car fridges (`xbx`)                      | Bluetooth car fridge / cooler box (experimental)                          |
 | Irrigation & water (`ggq`, `sfkzq`)      | Irrigation computers, water valves, dual water timers                     |
 | Smart water bottle (`znhsb`)             | Smart water bottles                                                       |
 | PARKSIDE batteries (`dcb`)               | Smart batteries 4Ah / 8Ah, 12Ah (experimental, sensors only)              |
