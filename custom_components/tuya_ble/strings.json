@@ -249,6 +249,9 @@
       },
       "eco_temp_deviation": {
         "name": "Temperature deviation (eco)"
+      },
+      "holiday_temp_set": {
+        "name": "Holiday temperature"
       }
     },
     "select": {

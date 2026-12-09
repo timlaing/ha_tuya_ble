@@ -1,0 +1,59 @@
+# ESSentials Radiator Thermostat Round Bluetooth (ESS-HK-TRV-6219).
+# Owner-tested custom descriptor from issue 267, plus the reporter's cloud
+# schema and live DP report. Mode DP2 is mapped only as the climate HVAC mode:
+# a second select on the same data point would write conflicting values.
+category: wkf
+product_id: ftduq25v
+device_name: essentials Radiator Thermostat Round Bluetooth
+model_name: ESS-HK-TRV-6219
+entities:
+  climate:
+    - translation_key: thermostatic_radiator_valve
+      name: Radiator thermostat
+      hvac_mode_dp_id: 2
+      hvac_mode_dp_type: 4 # ENUM, including writes before the first report
+      hvac_modes: [auto, heat]
+      hvac_mode_values: [0, 1] # auto 0 / heat 1; manual, holiday and holiday-ready are not exposed
+      current_temperature_dp_id: 24
+      current_temperature_coefficient: 10.0
+      target_temperature_dp_id: 16
+      target_temperature_coefficient: 10.0
+      target_temperature_min: 5.0
+      target_temperature_max: 30.0
+      target_temperature_step: 0.5
+  number:
+    # DP101 is the owner's temperature calibration. It is absent from the
+    # Tuya cloud schema, so its range and step come from the owner's working
+    # custom descriptor, not published metadata.
+    - dp_id: 101
+      translation_key: temp_correction
+      coefficient: 10.0
+      unit: °C
+      min_value: -10.0
+      max_value: 10.0
+      step: 0.5
+      entity_category: config
+    - dp_id: 32
+      translation_key: holiday_temp_set
+      coefficient: 10.0
+      unit: °C
+      min_value: 5.0
+      max_value: 30.0
+      step: 0.5
+      entity_category: config
+  switch:
+    - dp_id: 8
+      translation_key: window_check
+      icon: mdi:window-closed
+      entity_category: config
+    - dp_id: 40
+      translation_key: child_lock
+      icon: mdi:account-lock
+      entity_category: config
+  sensor:
+    - dp_id: 13
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
