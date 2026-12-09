@@ -313,6 +313,7 @@ def make_product_info(
     program: int | None = None,
     manual_control: int | None = None,
     water_valve: int | None = None,
+    cover_work_state: int | None = None,
 ) -> TuyaBLEProductInfo:
     """Build a descriptor-backed TuyaBLEProductInfo for tests.
 
@@ -351,6 +352,15 @@ def make_product_info(
         entities.setdefault("valve", []).append(
             EntityDescriptor(
                 platform="valve", dp_id=water_valve, translation_key="valve"
+            )
+        )
+    if cover_work_state is not None:
+        entities.setdefault("sensor", []).append(
+            EntityDescriptor(
+                platform="sensor",
+                dp_id=cover_work_state,
+                translation_key="cover_work_state",
+                options=["opening", "closing"],
             )
         )
     return TuyaBLEProductInfo(
