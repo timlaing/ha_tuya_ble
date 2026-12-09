@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Fixed
+
+- **Blind state flips at the end of travel (#261)**: covers now take their movement direction from a position change first, then from the control and work-state reports, and an end stop always settles the state. One contradictory open/close report from a Maxmarr tubular motor (`cl` / `mnet9kgf`) no longer shows the opposite state just before it corrects itself. The fix assumes the position is authoritative at 0/100 and the device enum order reported in #145; a debug log from the reporter is still wanted to confirm both.
+
 ## [2.11.0] - 2026-12-07
 
 ### Added
