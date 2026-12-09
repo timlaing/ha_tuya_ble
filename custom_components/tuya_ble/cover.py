@@ -379,12 +379,13 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
                 )
                 self._control_report_revision = datapoint.report_revision
                 self._control_command_pending = True
-                # A new command supersedes the direction of the last position change.
-                self._last_position_delta = None
                 try:
                     await datapoint.set_value(self._convert_state(state))
                 finally:
                     self._control_command_pending = False
+                # A sent command supersedes the last position change; a failed
+                # one keeps it, because the rollback restores the old context.
+                self._last_position_delta = None
                 if datapoint.report_revision != self._control_report_revision:
                     self._handle_coordinator_update()
                 else:

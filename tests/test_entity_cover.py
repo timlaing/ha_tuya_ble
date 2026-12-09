@@ -524,6 +524,28 @@ async def test_commands_and_stop_reports_retire_the_cached_direction(
         assert not entity.is_opening
 
 
+async def test_failed_command_keeps_the_cached_position_direction(
+    hass: HomeAssistant,
+) -> None:
+    """A rejected command does not discard the last position evidence."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, make_product_info())
+    with (
+        patch.object(entity, "async_write_ha_state"),
+        patch.object(
+            device, "send_datapoints", new=AsyncMock(side_effect=TuyaBLEDeviceError(1))
+        ),
+    ):
+        _report_position(entity, device, 40, 0)
+        _report_position(entity, device, 50, 2)  # position rose, delta +10
+        assert entity.is_opening
+        with pytest.raises(TuyaBLEDeviceError):
+            await entity.async_close_cover()
+        entity._update_state_from_datapoints()  # unrelated coordinator update
+        assert entity.is_opening
+        assert not entity.is_closing
+
+
 @pytest.mark.parametrize(("work_state", "opening"), [(0, True), (1, False)])
 async def test_work_state_direction_fills_in_when_control_has_none(
     hass: HomeAssistant, work_state: int, opening: bool
