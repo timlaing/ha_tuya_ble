@@ -8,7 +8,7 @@ from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, replace
 import logging
 import time
-from typing import Any, cast
+from typing import Any
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
@@ -75,6 +75,7 @@ from .tuya_ble import (
     SecurityMode,
     TuyaBLEAdvertisementInfo,
     TuyaBLEDeviceCredentials,
+    async_detect_classic_credentials,
     async_detect_v4_credentials,
     async_probe_authenticated_status,
     decode_tuya_ble_advertisement,
@@ -275,7 +276,12 @@ class TuyaBLEConfigFlow(
         credentials: TuyaBLEDeviceCredentials | None,
         claimed: bool,
     ) -> Coroutine[Any, Any, ProbeResult] | None:
-        """Return the authenticated probe needed for this identity, if any."""
+        """Return the authenticated probe needed for this identity, if any.
+
+        A decoded classic identity is probed too: its advertisement proves the
+        product and UUID but not that the stored keys complete a handshake, and
+        a silent device must fail visibly instead of creating a dead entry.
+        """
         if credentials is None:
             return self._async_probe_fallback(discovery_info, advertisement)
         if advertisement.protocol_version == 4:
@@ -284,7 +290,7 @@ class TuyaBLEConfigFlow(
             return self._async_probe_fallback(
                 discovery_info, advertisement, credentials
             )
-        return None
+        return self._async_verify_classic(discovery_info, credentials)
 
     async def _async_setup_address_locked(
         self, address: str
@@ -337,10 +343,9 @@ class TuyaBLEConfigFlow(
                 and self.discovery_info.address == address
                 else "device",
             ), None
-        verified = cast(TuyaBLEDeviceCredentials, credentials)
-        return self._create_device_entry(
-            discovery_info, advertisement, verified, None
-        ), None
+        # Every supported identity is either verified by a probe or rejected
+        # with an error; never create a trusted entry from an advertisement.
+        return None, "identity_not_decoded"
 
     async def _async_scan_identity(
         self, address: str
@@ -512,7 +517,7 @@ class TuyaBLEConfigFlow(
     ) -> ConfigFlowResult:
         """Return to the originating step, or offer an unverified v4 setup."""
         unverified, self._unverified_credentials = self._unverified_credentials, None
-        if error == "v4_verification_failed":
+        if error in ("v4_verification_failed", "classic_verification_failed"):
             self._get_device_info_error = True
         if unverified is not None:
             # Only a failed v4 verification leaves these; show why it failed.
@@ -852,6 +857,42 @@ class TuyaBLEConfigFlow(
             # Kept so the user may still add the device to collect diagnostics.
             self._unverified_credentials = (credentials, unverified_error(stages))
             return None, None, "v4_verification_failed"
+        return verified, credentials.uuid, ""
+
+    async def _async_verify_classic(
+        self,
+        discovery: BluetoothServiceInfoBleak,
+        credentials: TuyaBLEDeviceCredentials,
+    ) -> tuple[TuyaBLEDeviceCredentials | None, str | None, str]:
+        """Verify a classic identity with a bounded set of handshake variants."""
+        await async_setup_registry(self.hass)
+        lock, claims = _probe_state(self.hass)
+        async with lock:
+            if claimed_elsewhere(
+                claims, credentials.device_id, self._probe_claim_owner
+            ):
+                return None, None, "device_verification_expired"
+            stages: list[ProbeStage] = []
+            verified = await async_detect_classic_credentials(
+                discovery.device,
+                discovery.advertisement,
+                credentials,
+                get_mapped_dp_ids(credentials.category, credentials.product_id),
+                stages=stages,
+            )
+            self._abort_if_flow_removed()
+            if verified is not None:
+                reserve_device(
+                    claims,
+                    credentials.device_id,
+                    self._probe_claim_owner,
+                    discovery.address,
+                )
+        self._abort_if_flow_removed()
+        if verified is None:
+            # Kept so the user may still add the device to collect diagnostics.
+            self._unverified_credentials = (credentials, unverified_error(stages))
+            return None, None, "classic_verification_failed"
         return verified, credentials.uuid, ""
 
     async def _async_restore_entry(self) -> None:

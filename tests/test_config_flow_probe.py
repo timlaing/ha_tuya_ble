@@ -36,7 +36,12 @@ from custom_components.tuya_ble.const import (
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDeviceCredentials
 from custom_components.tuya_ble.tuya_ble.probe import ProbeOutcome
 from tests.conftest import FakeBLEAddress, make_credentials
-from tests.test_config_flow import FakeDiscovery, FakeManager, build_flow
+from tests.test_config_flow import (
+    FakeDiscovery,
+    FakeManager,
+    _verified_classic,
+    build_flow,
+)
 
 
 class CandidateManager(FakeManager):
@@ -364,30 +369,41 @@ async def test_candidate_cap_and_exact_match(
     ) == [f"device-{i}" for i in range(PROBE_MAX_CANDIDATES)]
 
     flow._manager = cast(Any, FakeManager(make_credentials()))
-    with patch(
-        "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
-        new_callable=AsyncMock,
-        return_value=ProbeOutcome.REJECTED,
-    ) as probe:
+    with (
+        patch(
+            "custom_components.tuya_ble.config_flow.async_probe_authenticated_status",
+            new_callable=AsyncMock,
+            return_value=ProbeOutcome.REJECTED,
+        ) as probe,
+        patch(
+            "custom_components.tuya_ble.config_flow.async_detect_classic_credentials",
+            side_effect=_verified_classic,
+        ) as detect,
+    ):
         result, error = await _setup(flow, discovery)
     assert error is None
     assert result["type"] == FlowResultType.CREATE_ENTRY
     probe.assert_not_awaited()
+    detect.assert_awaited_once()
 
 
-async def test_exact_uuid_unclaimed_device_creates_entry_directly(
+async def test_exact_uuid_unclaimed_device_is_verified_by_classic_handshake(
     hass: HomeAssistant,
 ) -> None:
-    """An exact cloud match still creates an entry without BLE verification."""
+    """An exact cloud match still proves a classic handshake before saving."""
     credentials = make_credentials(
         uuid="1234567890abcdef", device_id="free-device", product_id="prod"
     )
     flow, discovery = _flow(hass, [])
     manager = cast(CandidateManager, flow._manager)
     manager.credentials = credentials
-    with patch.object(
-        flow, "_async_probe_fallback", new_callable=AsyncMock
-    ) as fallback:
+    with (
+        patch.object(flow, "_async_probe_fallback", new_callable=AsyncMock) as fallback,
+        patch(
+            "custom_components.tuya_ble.config_flow.async_detect_classic_credentials",
+            side_effect=_verified_classic,
+        ) as detect,
+    ):
         result, error = await _setup(flow, discovery)
     assert error is None
     assert result is not None
@@ -395,6 +411,7 @@ async def test_exact_uuid_unclaimed_device_creates_entry_directly(
     entry_data = cast(dict[str, Any], result["data"])
     assert entry_data[CONF_DEVICE_ID] == credentials.device_id
     fallback.assert_not_awaited()
+    detect.assert_awaited_once()
 
 
 async def test_exact_uuid_claimed_device_requires_authenticated_probe(

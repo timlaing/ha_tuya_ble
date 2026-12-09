@@ -116,12 +116,18 @@ class TuyaBLEConnectionProfile:
         await client.start_notify(self._notify_char, handler, **kwargs)
 
     def _build_device_info_request(self) -> bytes:
-        """v4 requests exactly two bytes specifying safe ATT data capacity."""
-        if self._protocol_version != PROTOCOL_VERSION_V4:
-            return b""
+        """Announce the app's capacity for its frame, else v4's safe capacity.
+
+        The app-style profile is also used for classic devices whose firmware
+        only answers marker 0x20, so its two-byte capacity must not depend on
+        the advertised protocol version. Classic devices keep an empty payload
+        for every other profile.
+        """
         profile = self._connection_profile
         if profile is not None and profile.app_capacity:
             return pack(">H", APP_DEVICE_INFO_CAPACITY)
+        if self._protocol_version != PROTOCOL_VERSION_V4:
+            return b""
         return pack(">H", self._packet_size)
 
     async def _configure_packet_size(self, client: BleakClientWithServiceCache) -> None:

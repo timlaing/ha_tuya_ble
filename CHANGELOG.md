@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
+- **Classic devices that stay silent after the default handshake (#257)**: setup now verifies a decoded classic identity over Bluetooth before creating an entry, trying a bounded set of handshake variants: the device's own frame, then the Tuya app's marker-`0x20` frame with and without its two-byte receive capacity, all with the legacy login. A variant that completes the authenticated read is saved as the connection profile and login, so later connections reuse the working shape. A device that never answers now shows the verification error (with the option to add it anyway for diagnostics) instead of loading as a dead entry. Each variant uses one connection, keeping the device's wrong-key counter bounded.
 - **Blind state flips at the end of travel (#261)**: covers now take their movement direction from a position change first, then from the control and work-state reports, and an end stop always settles the state. One contradictory open/close report from a Maxmarr tubular motor (`cl` / `mnet9kgf`) no longer shows the opposite state just before it corrects itself. The fix assumes the position is authoritative at 0/100 and the device enum order reported in #145; a debug log from the reporter is still wanted to confirm both.
 
 ## [2.11.0] - 2026-12-07

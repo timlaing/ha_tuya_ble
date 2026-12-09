@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
@@ -20,11 +20,13 @@ from custom_components.tuya_ble.config_flow_state import probe_state as _probe_s
 from custom_components.tuya_ble.const import (
     CONF_CONNECTION_PROFILE,
     CONF_DEVICE_ID,
+    CONF_SECURITY_MODE,
     DOMAIN,
 )
 from custom_components.tuya_ble.tuya_ble import (
     ConnectionProfile,
     ProbeOutcome,
+    SecurityMode,
     decode_tuya_ble_advertisement,
 )
 from tests.conftest import make_credentials, make_device, verified_by
@@ -447,3 +449,77 @@ async def test_v4_fallback_verifies_uuid_and_keeps_selected_profile(
     )
     assert detector.call_count == (1 if profile else 2)
     assert flow._verified_profile == profile
+
+
+async def test_classic_setup_persists_verified_app_profile(
+    hass: HomeAssistant,
+) -> None:
+    """A classic handshake that needed the app frame saves profile and login."""
+    flow = build_flow(hass)
+    info = FakeDiscovery()
+    flow.discovery_info = cast(Any, info)
+    credentials = make_credentials()
+    flow._manager = cast(Any, FakeManager(credentials))
+    verified = replace(
+        credentials,
+        connection_profile=ConnectionProfile.V2_APP,
+        security_mode=SecurityMode.CLASSIC,
+    )
+    with (
+        patch.object(flow, "_async_scan_device", return_value=info),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_setup_registry",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.get_mapped_dp_ids",
+            return_value=frozenset({1}),
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_detect_classic_credentials",
+            new=AsyncMock(return_value=verified),
+        ) as detect,
+    ):
+        result = await flow.async_step_discovered_device({})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        assert flow._probe_task is not None
+        await flow._probe_task
+        result = await flow.async_step_probe_finish()
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_CONNECTION_PROFILE] == ConnectionProfile.V2_APP.value
+    assert result["data"][CONF_SECURITY_MODE] == SecurityMode.CLASSIC.value
+    detect.assert_awaited_once()
+
+
+async def test_silent_classic_identity_never_creates_a_trusted_entry(
+    hass: HomeAssistant,
+) -> None:
+    """An unanswered classic handshake must fail visibly at setup."""
+    flow = build_flow(hass)
+    info = FakeDiscovery()
+    flow.discovery_info = cast(Any, info)
+    flow._manager = cast(Any, FakeManager(make_credentials()))
+    with (
+        patch.object(flow, "_async_scan_device", return_value=info),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_setup_registry",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.get_mapped_dp_ids",
+            return_value=frozenset({1}),
+        ),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_detect_classic_credentials",
+            new=AsyncMock(return_value=None),
+        ),
+    ):
+        result = await flow.async_step_discovered_device({})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        assert flow._probe_task is not None
+        await flow._probe_task
+        result = await flow.async_step_probe_finish()
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "unverified"
+    assert result["errors"] == {"base": "v4_verification_failed"}
+    assert not hass.config_entries.async_entries(DOMAIN)

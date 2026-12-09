@@ -40,6 +40,7 @@ from .manager import (
 from .probe import (
     ProbeOutcome,
     ProbeStage,
+    async_detect_classic_credentials,
     async_detect_v4_credentials,
     async_detect_v4_profile,
     async_probe_authenticated_status,
@@ -78,6 +79,7 @@ __all__ = [
     "is_valid_sec_key",
     "security_modes",
     "async_probe_authenticated_status",
+    "async_detect_classic_credentials",
     "async_detect_v4_credentials",
     "async_detect_v4_profile",
     "build_stored_check_unlock_command",
