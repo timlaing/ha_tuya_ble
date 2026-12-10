@@ -69,9 +69,9 @@ These turn up in log lines and issue reports but are not categories with descrip
 
 The 138 category codes in Tuya's developer documentation, for reading a log line or a
 cloud response. Ones marked _undocumented_ are absent from that documentation but are known
-from shipped devices. ✓ marks the 17 of the 23 categories this integration supports that
-appear in Tuya's list. The other six, `ccjqr`, `dcb`, `gcj`, `qt`, `slj` and `znhsb`, are not in Tuya's
-documentation at all, so they have no row here — they are in the table above.
+from shipped devices. ✓ marks a category this integration supports that appears in Tuya's
+list. Categories absent from that list (`ccjqr`, `dcb`, `dcq`, `gcj`, `qt`, `slj`, `xbx`,
+`znhsb`) have no row here — they are in the table above.
 
 | Category      | Official name                                                      | Used here |
 | ------------- | ------------------------------------------------------------------ | :-------: |
@@ -193,7 +193,6 @@ documentation at all, so they have no row here — they are in the table above.
 | `wnykq`       | Smart WiFi IR Remote (undocumented)                                |           |
 | `wsdcg`       | Temperature and humidity sensor                                    |     ✓     |
 | `wxkg`        | Wireless Switch                                                    |           |
-| `xbx`         | Unknown (car fridge in the cloud record)                           |     ✓     |
 | `xdd`         | Ceiling light                                                      |     ✓     |
 | `xfj`         | Ventilation system                                                 |           |
 | `xnyjcn`      | Micro Storage Inverter                                             |           |
