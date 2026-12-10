@@ -1,0 +1,157 @@
+# Bluetooth car fridge / cooler box (category xbx, product boagb65r), issue #242.
+# The DP schema below comes from the Tuya IoT Platform specifications endpoint
+# (function + status), so the types, ranges and enum orders are the cloud's:
+#   101 OnOff              BOOL   power
+#   102 Lock               BOOL   control-panel lock
+#   103 Mode               ENUM   MAX, ECO
+#   104 BatteryProtect     ENUM   L, M, H
+#   105 TempUnit           ENUM   C, F          not mapped (see below)
+#   106 Error              BITMAP E1-E9         diagnostic
+#   107 Switch             BOOL   meaning unknown, not mapped
+#   108 HeatBox            ENUM   H_BOX_L, H_BOX_R
+#   109 Spdt               BOOL   meaning unknown, not mapped
+#   110 A_BoxOnOff         BOOL   zone A cooling
+#   111 B_BoxOnOff         BOOL   zone B cooling
+#   112 A_Temp_C           VALUE  current zone A temperature, whole °C
+#   113 B_Temp_C           VALUE  current zone B temperature, whole °C
+#   114 A_TempSet_C        VALUE  target zone A temperature, -20..20 °C
+#   115 B_TempSet_C        VALUE  target zone B temperature, -20..20 °C
+#   116 HeatTemp_Set_C     VALUE  heating-box target, 40..55 °C
+#   117-121 *_F            VALUE  Fahrenheit duplicates of 112-116
+#   122 A_BatteryVoltage   VALUE  0-500, scale 1 (raw / 10 V)
+#   123 BatteryPencent     VALUE  0-100 %
+#   124 A_BatteryCharge    BOOL
+#   125 B_BatteryVoltage   VALUE  0-500, scale 1 (raw / 10 V)
+#   126 B_BatteryPencent   VALUE  0-100 %
+#   127 B_BatteryCharge    BOOL
+#   128-139 min/max temperature configuration values
+#   140 comp               BOOL   compressor running
+# The Fahrenheit duplicates and the C/F unit select are deliberately left out:
+# the integration reports °C and Home Assistant converts it for display, and
+# mapping both sets would create duplicate entities whose updates depend on the
+# fridge's own unit setting. 107, 109 and the 128-139 configuration limits are
+# not exposed because their behaviour has not been verified on the device.
+# Local BLE reads and writes have not been verified yet; the reporter offered to
+# test a beta build and provide a debug log from the first connection.
+category: xbx
+product_id: boagb65r
+device_name: Bluetooth Car Fridge
+model_name: boagb65r
+entities:
+  switch:
+    - dp_id: 101
+      name: Power
+      icon: mdi:power
+    - dp_id: 102
+      name: Lock
+      icon: mdi:lock
+    - dp_id: 110
+      name: Zone A cooling
+      icon: mdi:snowflake
+    - dp_id: 111
+      name: Zone B cooling
+      icon: mdi:snowflake
+  select:
+    - dp_id: 103
+      name: Mode
+      icon: mdi:tune
+      options:
+        - MAX
+        - ECO
+      dp_type: 4
+    - dp_id: 104
+      name: Battery protection
+      icon: mdi:battery-alert
+      entity_category: config
+      options:
+        - L
+        - M
+        - H
+      dp_type: 4
+    - dp_id: 108
+      name: Heating box
+      icon: mdi:radiator
+      entity_category: config
+      options:
+        - H_BOX_L
+        - H_BOX_R
+      dp_type: 4
+  number:
+    - dp_id: 114
+      name: Zone A target temperature
+      device_class: temperature
+      unit: °C
+      min_value: -20
+      max_value: 20
+      step: 1
+      mode: box
+    - dp_id: 115
+      name: Zone B target temperature
+      device_class: temperature
+      unit: °C
+      min_value: -20
+      max_value: 20
+      step: 1
+      mode: box
+    - dp_id: 116
+      name: Heating box target temperature
+      device_class: temperature
+      unit: °C
+      min_value: 40
+      max_value: 55
+      step: 1
+      mode: box
+      entity_category: config
+  sensor:
+    - dp_id: 112
+      name: Zone A temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+    - dp_id: 113
+      name: Zone B temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+    - dp_id: 123
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 122
+      name: Zone A battery voltage
+      device_class: voltage
+      unit: V
+      state_class: measurement
+      coefficient: 10
+      suggested_display_precision: 1
+      entity_category: diagnostic
+    - dp_id: 125
+      name: Zone B battery voltage
+      device_class: voltage
+      unit: V
+      state_class: measurement
+      coefficient: 10
+      suggested_display_precision: 1
+      entity_category: diagnostic
+    - dp_id: 106
+      name: Error code
+      icon: mdi:alert-circle
+      entity_category: diagnostic
+      enabled_by_default: false
+      handlers:
+        read: raw.raw_hex
+  binary_sensor:
+    - dp_id: 124
+      name: Zone A battery charging
+      device_class: battery_charging
+      entity_category: diagnostic
+    - dp_id: 127
+      name: Zone B battery charging
+      device_class: battery_charging
+      entity_category: diagnostic
+    - dp_id: 140
+      name: Compressor
+      device_class: running
+      entity_category: diagnostic

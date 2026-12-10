@@ -46,6 +46,7 @@ is how most of the categories below got their first device.
 | `swtz`    | Cooking thermometer (undocumented)         | Cooking thermometers (GRILLMEISTER / SK-T100, BTH08). No category default; each product declares its own probes.                                                                                                    |
 | `sh`      | _not verified_                             | Yieryi BLE-YL01 water quality monitor, experimental read-only gateway-schema subset. No category default; direct BLE operation remains untested.                                                                    |
 | `dr`      | Electric blanket                           | Electric blanket. Goldair Platinum SmartSleep, experimental. No category default.                                                                                                                                   |
+| `xbx`     | _not in Tuya's list_                       | Bluetooth car fridge / cooler box (`boagb65r`). Not in Tuya's published list; the code comes from the device's cloud record. Experimental.                                                                          |
 
 To see the products in a category:
 
@@ -68,9 +69,9 @@ These turn up in log lines and issue reports but are not categories with descrip
 
 The 138 category codes in Tuya's developer documentation, for reading a log line or a
 cloud response. Ones marked _undocumented_ are absent from that documentation but are known
-from shipped devices. ✓ marks the 17 of the 23 categories this integration supports that
-appear in Tuya's list. The other six, `ccjqr`, `dcb`, `gcj`, `qt`, `slj` and `znhsb`, are not in Tuya's
-documentation at all, so they have no row here — they are in the table above.
+from shipped devices. ✓ marks a category this integration supports that appears in Tuya's
+list. Categories absent from that list (`ccjqr`, `dcb`, `dcq`, `gcj`, `qt`, `slj`, `xbx`,
+`znhsb`) have no row here — they are in the table above.
 
 | Category      | Official name                                                      | Used here |
 | ------------- | ------------------------------------------------------------------ | :-------: |
