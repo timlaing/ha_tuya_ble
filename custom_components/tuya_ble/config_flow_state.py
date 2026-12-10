@@ -26,6 +26,7 @@ from .const import (
     CONF_PRODUCT_ID,
     CONF_PRODUCT_MODEL,
     CONF_PRODUCT_NAME,
+    CONF_PROTOCOL_VERSION,
     CONF_SEC_KEY,
     CONF_SECURITY_MODE,
     CONF_STATUS_RANGE,
@@ -57,6 +58,8 @@ def verified_login_data(credentials: TuyaBLEDeviceCredentials) -> dict[str, str]
         data[CONF_CONNECTION_PROFILE] = credentials.connection_profile.value
     if credentials.security_mode is not None:
         data[CONF_SECURITY_MODE] = credentials.security_mode.value
+    if credentials.protocol_version is not None:
+        data[CONF_PROTOCOL_VERSION] = str(credentials.protocol_version)
     return data
 
 

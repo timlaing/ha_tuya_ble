@@ -59,6 +59,7 @@ STATUS_REFRESH_TIMEOUT: Final = 15.0
 
 CONF_UUID: Final = "uuid"
 CONF_CONNECTION_PROFILE: Final = "connection_profile"
+CONF_PROTOCOL_VERSION: Final = "protocol_version"
 CONF_CLOUD_UUID: Final = "cloud_uuid"
 CONF_ADVERTISED_UUID: Final = "advertised_uuid"
 CONF_LOCAL_KEY: Final = "local_key"

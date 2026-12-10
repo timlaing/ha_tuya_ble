@@ -34,6 +34,7 @@ import custom_components.tuya_ble.tuya_ble.probe as probe_module
 from custom_components.tuya_ble.tuya_ble.probe import (
     CLASSIC_CONNECTION_PROFILES,
     ProbeOutcome,
+    ProbeStage,
     _ProbeDevice,
     async_detect_classic_credentials,
     async_probe_authenticated_status,
@@ -976,9 +977,41 @@ async def test_classic_detection_tries_bounded_profiles(
     if result is not None:
         assert result.connection_profile is ConnectionProfile.V2_APP
         assert result.security_mode is SecurityMode.CLASSIC
+        # Runtime must rebuild the classic handshake without an advertisement.
+        assert result.protocol_version == 3
     # The caller's record is never mutated with a guessed profile.
     assert credentials.connection_profile is None
     assert credentials.security_mode is None
+    assert credentials.protocol_version is None
+
+
+async def test_classic_detection_stops_after_recorded_pair_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recorded PAIR refusal ends detection even when cleanup changes the outcome."""
+    ble, adv = _input()
+    seen: list[ConnectionProfile | None] = []
+
+    async def fake_probe(
+        _ble: BLEDevice,
+        _adv: AdvertisementData,
+        candidate: Any,
+        _uuid: str,
+        _expected: frozenset[int],
+        stages: list[Any] | None = None,
+    ) -> ProbeOutcome:
+        seen.append(candidate.connection_profile)
+        assert stages is not None
+        stages.append(ProbeStage.PAIR_REJECTED)
+        # Cleanup failures replace a conclusive refusal with a retryable one.
+        return ProbeOutcome.RETRYABLE
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    result = await async_detect_classic_credentials(
+        ble, adv, make_credentials(), frozenset({1})
+    )
+    assert result is None
+    assert seen == [None]
 
 
 async def test_classic_detection_never_logs_secrets(

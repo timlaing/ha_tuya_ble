@@ -870,8 +870,12 @@ async def async_detect_classic_credentials(
         if stages is not None:
             stages.extend(attempt_stages)
         if outcome == ProbeOutcome.MATCHED:
+            candidate.protocol_version = info.protocol_version
             return candidate
-        if outcome == ProbeOutcome.REJECTED:
+        if outcome == ProbeOutcome.REJECTED or (
+            # Cleanup may replace the outcome, so the recorded stage decides.
+            ProbeStage.PAIR_REJECTED in attempt_stages
+        ):
             # The device decrypted the request and refused this identity;
             # another frame variant cannot make the same keys match.
             return None

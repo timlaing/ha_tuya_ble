@@ -196,7 +196,10 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         _LOGGER.debug("%s: Initializing with stored credentials", self.address)
         self._device_info = credentials
         self._connection_profile = credentials.connection_profile
-        if self._connection_profile is not None:
+        if credentials.protocol_version is not None:
+            # Rebuild the verified handshake without waiting for an advertisement.
+            self._protocol_version = credentials.protocol_version
+        elif self._connection_profile is not None:
             self._protocol_version = PROTOCOL_VERSION_V4
         self._local_key, self._security_v2_key, self._login_key = derive_login_keys(
             credentials.local_key, credentials.login_sec_key

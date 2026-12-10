@@ -20,6 +20,7 @@ from custom_components.tuya_ble.config_flow_state import probe_state as _probe_s
 from custom_components.tuya_ble.const import (
     CONF_CONNECTION_PROFILE,
     CONF_DEVICE_ID,
+    CONF_PROTOCOL_VERSION,
     CONF_SECURITY_MODE,
     DOMAIN,
 )
@@ -464,6 +465,7 @@ async def test_classic_setup_persists_verified_app_profile(
         credentials,
         connection_profile=ConnectionProfile.V2_APP,
         security_mode=SecurityMode.CLASSIC,
+        protocol_version=3,
     )
     with (
         patch.object(flow, "_async_scan_device", return_value=info),
@@ -488,6 +490,14 @@ async def test_classic_setup_persists_verified_app_profile(
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_CONNECTION_PROFILE] == ConnectionProfile.V2_APP.value
     assert result["data"][CONF_SECURITY_MODE] == SecurityMode.CLASSIC.value
+    assert result["data"][CONF_PROTOCOL_VERSION] == "3"
+    # A restart without an advertisement rebuilds the verified classic frame.
+    entry = MockConfigEntry(domain=DOMAIN, data=result["data"])
+    restored = _build_credentials_from_entry(entry)
+    assert restored.protocol_version == 3
+    device = make_device()
+    device.initialize_with_credentials(restored)
+    assert device._protocol_version == 3
     detect.assert_awaited_once()
 
 
