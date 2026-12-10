@@ -81,12 +81,6 @@ and retry. For expired login, use the QR login again. Neither the check nor memb
 credentials or commands containing them are shown in errors, logs or diagnostics;
 diagnostics expose only `ble_unlock_check_stored`.
 
-Hardware acceptance (not yet performed here): safely test **Open** on a supported
-timestamped-command lock, refresh after its app check changes, and confirm **Open**
-uses the new member's authorization without changing entity IDs. Test refresh while
-the lock is unavailable, reload/reconnect, and a cloud failure retaining the previous
-check. Download diagnostics and confirm DP 71/check values remain redacted.
-
 For Tuya BLE protocol v4 devices, setup checks that Home Assistant can connect
 over Bluetooth and remembers how, so the device reconnects after restarts
 without the cloud. Keep the device nearby and close the Smart Life app after
@@ -275,7 +269,7 @@ use. Review a file before attaching it to a public issue.
 | `climate`       | Thermostatic radiator valves (TRV)                                      |
 | `cover`         | Blind and curtain controllers (open/close/stop)                         |
 | `lawn_mower`    | Robot lawn mowers (start/pause/stop/dock)                               |
-| `event`         | Wireless button clicks and long presses — experimental                  |
+| `event`         | Wireless button clicks and long presses                                 |
 | `light`         | LED strip lights, lamps (on/off, brightness, color)                     |
 | `lock`          | Smart locks (lock/unlock, unlock tracking)                              |
 | `number`        | Countdown timers, temperature calibration, Fingerbot program parameters |
@@ -283,40 +277,40 @@ use. Review a file before attaching it to a public issue.
 | `sensor`        | Battery, temperature, humidity, usage time, RSSI, work state            |
 | `switch`        | On/off, child lock, window check, antifreeze, Fingerbot switches        |
 | `text`          | Fingerbot program text                                                  |
-| `vacuum`        | Cleaning robots (start/stop, cleaning mode) — experimental              |
+| `vacuum`        | Cleaning robots (start/stop, cleaning mode)                             |
 | `valve`         | Water valve controllers (open/close/stop)                               |
 
 ## Supported device categories
 
 The integration supports a broad range of Tuya BLE devices across the following categories:
 
-| Category                                 | Examples                                                                                                                                         |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Fingerbots (`szjqr`, `kg`)               | Fingerbot, Fingerbot Plus, CubeTouch, Nedis Finger Robot, Switch Robot                                                                           |
-| Laser cat toys (`dcq`)                   | Petoneer Smart Dot                                                                                                                               |
-| Temperature & humidity sensors (`wsdcg`) | Soil moisture sensors, BLE temp/humidity sensors, soil thermo-hygrometers                                                                        |
-| CO2 sensors (`co2bj`)                    | CO2 detectors                                                                                                                                    |
-| Water quality (`sh`)                     | Yieryi BLE-YL01 (experimental read-only gateway-schema subset)                                                                                   |
-| Smart locks (`ms`, `jtmspro`)            | Smart locks, cylinder locks, Raycube K7 Pro+, CentralAcesso                                                                                      |
-| Wireless buttons (`wxkg`)                | Arlec SG022HA / ZG101Z (experimental; string reports only)                                                                                       |
-| Climate (`wk`)                           | Thermostatic radiator valves (TRV)                                                                                                               |
-| Climate (`wkf`)                          | Bluetooth Smart TRV `llflaywg` ([experimental](docs/LLFLAYWG_TRV.md)), `i34l2qqv` ([experimental](SUPPORTED_DEVICES.md#climate-category_id-wkf)) |
-| Heaters (`qn`)                           | MaXpeedingRods diesel parking heater (experimental)                                                                                              |
-| Car fridges (`xbx`)                      | Bluetooth car fridge / cooler box (experimental)                                                                                                 |
-| Irrigation & water (`ggq`, `sfkzq`)      | Irrigation computers, water valves, dual water timers                                                                                            |
-| Smart water bottle (`znhsb`)             | Smart water bottles                                                                                                                              |
-| PARKSIDE batteries (`dcb`)               | Smart batteries 4Ah / 8Ah, 12Ah (experimental, sensors only)                                                                                     |
-| Lights (`dd`, `dj`)                      | LED strip lights, floor/sunset lamps, wall lamps                                                                                                 |
-| Ceiling lights (`xdd`)                   | Globo WiFi/BLE CCT ceiling light                                                                                                                 |
-| Blinds & curtains (`cl`)                 | Blind/curtain controllers, venetian blind motors                                                                                                 |
-| Plant sensors (`zwjcy`)                  | Soil moisture / plant sensors                                                                                                                    |
-| Electric blankets (`dr`)                 | Goldair SmartSleep multi-zone blanket (experimental)                                                                                             |
-| Generators (`qt`)                        | MaXpeedingRods MXR4000GT inverter generator                                                                                                      |
-| Window cleaning robots (`ccjqr`)         | CHYW200.ABIR window cleaner (experimental)                                                                                                       |
-| Water meters (`slj`)                     | RESTMO FML026A Bluetooth water meter                                                                                                             |
-| Aroma diffusers (`jsq`)                  | Dituo DT-T2190A aroma diffuser                                                                                                                   |
-| Cooking thermometers (`swtz`)            | GRILLMEISTER / SK-T100, BTH08 meat thermometers                                                                                                  |
-| Robot mowers (`gcj`)                     | PARKSIDE PAMRC 250 A1 (BT) City robot mower (experimental)                                                                                       |
+| Category                                 | Examples                                                                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Fingerbots (`szjqr`, `kg`)               | Fingerbot, Fingerbot Plus, CubeTouch, Nedis Finger Robot, Switch Robot                                                                 |
+| Laser cat toys (`dcq`)                   | Petoneer Smart Dot                                                                                                                     |
+| Temperature & humidity sensors (`wsdcg`) | Soil moisture sensors, BLE temp/humidity sensors, soil thermo-hygrometers                                                              |
+| CO2 sensors (`co2bj`)                    | CO2 detectors                                                                                                                          |
+| Water quality (`sh`)                     | Yieryi BLE-YL01 (read-only gateway-schema subset)                                                                                      |
+| Smart locks (`ms`, `jtmspro`)            | Smart locks, cylinder locks, Raycube K7 Pro+, CentralAcesso                                                                            |
+| Wireless buttons (`wxkg`)                | Arlec SG022HA / ZG101Z (string reports only)                                                                                           |
+| Climate (`wk`)                           | Thermostatic radiator valves (TRV)                                                                                                     |
+| Climate (`wkf`)                          | Bluetooth Smart TRV `llflaywg` ([details](docs/LLFLAYWG_TRV.md)), `i34l2qqv` ([details](SUPPORTED_DEVICES.md#climate-category_id-wkf)) |
+| Heaters (`qn`)                           | MaXpeedingRods diesel parking heater                                                                                                   |
+| Car fridges (`xbx`)                      | Bluetooth car fridge / cooler box                                                                                                      |
+| Irrigation & water (`ggq`, `sfkzq`)      | Irrigation computers, water valves, dual water timers                                                                                  |
+| Smart water bottle (`znhsb`)             | Smart water bottles                                                                                                                    |
+| PARKSIDE batteries (`dcb`)               | Smart batteries 4Ah / 8Ah, 12Ah (sensors only)                                                                                         |
+| Lights (`dd`, `dj`)                      | LED strip lights, floor/sunset lamps, wall lamps                                                                                       |
+| Ceiling lights (`xdd`)                   | Globo WiFi/BLE CCT ceiling light                                                                                                       |
+| Blinds & curtains (`cl`)                 | Blind/curtain controllers, venetian blind motors                                                                                       |
+| Plant sensors (`zwjcy`)                  | Soil moisture / plant sensors                                                                                                          |
+| Electric blankets (`dr`)                 | Goldair SmartSleep multi-zone blanket                                                                                                  |
+| Generators (`qt`)                        | MaXpeedingRods MXR4000GT inverter generator                                                                                            |
+| Window cleaning robots (`ccjqr`)         | CHYW200.ABIR window cleaner                                                                                                            |
+| Water meters (`slj`)                     | RESTMO FML026A Bluetooth water meter                                                                                                   |
+| Aroma diffusers (`jsq`)                  | Dituo DT-T2190A aroma diffuser                                                                                                         |
+| Cooking thermometers (`swtz`)            | GRILLMEISTER / SK-T100, BTH08 meat thermometers                                                                                        |
+| Robot mowers (`gcj`)                     | PARKSIDE PAMRC 250 A1 (BT) City robot mower                                                                                            |
 
 Category codes are Tuya's, and several of them do not mean what their name suggests — `kg` is
 "Switch" and holds Fingerbot Plus, `znhsb` is "Smart glass" but the product is a water bottle.

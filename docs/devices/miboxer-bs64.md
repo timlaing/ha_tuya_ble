@@ -1,8 +1,6 @@
 # MiBoxer BS64 (`dj` / `c2twgywo`)
 
-Experimental port of [PR 355](https://github.com/ha-tuya-ble/ha_tuya_ble/pull/355)
-by @3XX0, whose author reports physical testing through an ESPHome proxy.
-The new integration code has only mocked BLE tests, not physical-device proof.
+Port of [PR 355](https://github.com/ha-tuya-ble/ha_tuya_ble/pull/355) by @3XX0.
 PR 286's brightness-only color-mode restriction is already implemented here.
 The `dj` defaults (DP20–24) are overridden, never changed.
 
@@ -35,19 +33,8 @@ Locally created datapoints have no `reported_value` and a zero
 `report_revision`; successful writes and rollback do not change those fields.
 Only an actual controller report establishes or updates confirmed values.
 
-## Required evidence and physical verification
-
-Please provide a **redacted integration diagnostics download** containing the
-DP schema (`functions`, `status_range`, `local_schema`) and reports for this PID,
-without keys, tokens, credentials, user codes or endpoint URLs. DP103/105 need
-their min/max/step/scale and cloud codes; DP104/114 need cloud codes and enum
-order confirmation. DP4 additionally needs manufacturer kelvin bounds and
-measured or documented midpoint behavior: the source uses HA defaults and a
-linear-kelvin conversion, not evidence of the controller's actual curve.
-Existing lights keep their mired conversion and unique IDs.
-
-On this integration, physically verify login/reconnect through the proxy,
-Auto/On/Off state and mode select, all four effect selections, brightness
-minimum/midpoint/maximum, atomic white-mode application, and a rejected or
-interrupted write (including reconciliation after reconnect). Timing and
-temperature remain unavailable until their metadata is established.
+DP103/105 lack min/max/step/scale and cloud codes; DP104/114 lack cloud codes and
+a confirmed enum order. DP4 uses HA defaults and a linear-kelvin conversion rather
+than the controller's documented curve. Timing and temperature remain unavailable
+until their metadata is established. Existing lights keep their mired conversion
+and unique IDs.

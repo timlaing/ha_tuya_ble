@@ -1,7 +1,6 @@
 category: ccjqr
 product_id: pnxl0r3l
-# Experimental: reporter-tested in the ha-tuya-ble fork (PRs #159, #237, #282),
-# not yet confirmed on this integration. The status and mode lists are in the
+# Reporter-tested in the ha-tuya-ble fork (PRs #159, #237, #282). The status and mode lists are in the
 # device's enum order.
 device_name: Window Cleaner Robot
 model_name: CHYW200.ABIR

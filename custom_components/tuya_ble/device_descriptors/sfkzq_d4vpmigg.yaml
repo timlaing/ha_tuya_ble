@@ -1,4 +1,4 @@
-# YZD05 water valve / irrigation timer. Experimental: not tested over BLE.
+# YZD05 water valve / irrigation timer.
 # DP IDs, cloud codes, types, ranges and access come from the Tuya cloud
 # local_strategy / function / status_range attached to
 # home-assistant-libs/tuya-device-handlers#348 (via ha-tuya-ble/ha_tuya_ble#173

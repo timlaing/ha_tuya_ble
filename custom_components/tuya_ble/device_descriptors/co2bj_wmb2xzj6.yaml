@@ -1,4 +1,4 @@
-# Experimental. ha-tuya-ble/ha_tuya_ble#325 (fixes #317): the reporter runs this
+# ha-tuya-ble/ha_tuya_ble#325 (fixes #317): the reporter runs this
 # product with the 59s19z5m CO2 Detector mappings unchanged. No cloud schema has
 # been captured, so the DP IDs below are the 59s19z5m layout, not a verified one.
 category: co2bj

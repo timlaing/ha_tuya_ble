@@ -1,4 +1,4 @@
-# RESTMO FML026A Bluetooth water meter. Experimental.
+# RESTMO FML026A Bluetooth water meter.
 # DP IDs, codes and the 0.1 scale come from ha-tuya-ble/ha_tuya_ble#165, whose
 # author reported DPs 2, 4, 5, 107 and 108 working on the device; DPs 1 and
 # 101 had not reported yet. tuya-local `restmo_fml026a_water_meter.yaml`

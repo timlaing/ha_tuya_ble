@@ -254,7 +254,7 @@ async def test_blanket_select_writes_enum_index(
 async def test_blanket_timers_above_6h_are_not_settable(
     hass: HomeAssistant, dp_id: int, option: str
 ) -> None:
-    """7h-12h are unverified ENUM indices over BLE, so they are never written."""
+    """7h-12h are never written: their ENUM indices are not confirmed over BLE."""
     device, entities = _selects(hass)
     with patch.object(device, "send_datapoints", new_callable=AsyncMock) as send:
         with pytest.raises(ServiceValidationError) as exc_info:

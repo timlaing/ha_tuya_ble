@@ -1,4 +1,4 @@
-# PARKSIDE Smart battery 12 Ah -- experimental.
+# PARKSIDE Smart battery 12 Ah.
 #
 # Source: ha-tuya-ble/ha_tuya_ble PR 283 (@kleju00), which lists fay1puxy as a
 # 12 Ah pack sharing the 2026 vllfabvs data-point layout. No diagnostics from

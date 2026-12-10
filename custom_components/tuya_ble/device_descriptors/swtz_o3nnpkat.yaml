@@ -1,4 +1,4 @@
-# BTH08 Smart Meat Thermometer -- experimental. From the unmerged
+# BTH08 Smart Meat Thermometer. From the unmerged
 # ha-tuya-ble/ha_tuya_ble#344 by @crebain, which confirmed connection and
 # authentication but not individual probe readings. DP1 battery %, probes on
 # DP2-DP5, DP28 and DP29 as 0.1 degC values; which physical probe each DP

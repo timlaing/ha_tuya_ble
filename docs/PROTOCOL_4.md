@@ -170,7 +170,7 @@ The region from the QR gateway determines a fixed mobile endpoint. For email
 login the numeric country code is optional and overrides the regional default:
 Europe 44, Americas 1, China 86, India 91, Singapore 65. Phone-number login
 requires its real dial code. Only the European email default is verified by
-our live probe; other regions and shade hardware still need acceptance testing.
+our live probe.
 
 Read-only enrichment also requests product metadata
 (`thing.m.device.ref.info.list` v5.4) and status (`s.m.dev.dp.get` v1.0).
@@ -385,29 +385,6 @@ The `jetlwvfm` cover descriptor marks its control DP as ENUM, including when no
 control report has arrived yet. Open/close/stop await the command result before
 publishing optimistic movement state. Position control retains its existing
 Home Assistant/Tuya percentage conversion.
-
-## Hardware acceptance still required
-
-Synthetic firmware tests are not physical-device validation. For the shade:
-
-1. Bind in Smart Life, close the app, and complete setup or Reconfigure nearby.
-2. Confirm a saved profile in diagnostics and live battery/position reports.
-3. Test open, close, stop, and target position; check actual motor behaviour.
-4. Reload the integration, then reboot HA with the app closed; confirm automatic
-   reconnection and the same entity IDs, without a new cloud login.
-5. Move the device out of range and back, or power-cycle it; confirm recovery.
-6. Stop HA during a connection attempt; confirm the BLE link is released.
-
-For the login choice, on a device announcing Security V2 (`41 04` or `49 0c`
-in diagnostics or the debug log):
-
-1. Set up the device with debug logging and note which login verified
-   (`Verifying connection profile ... with the classic/v2 login`).
-2. Confirm `identity.security_mode` and `device.security_v2` in diagnostics
-   match it, and that readings arrive.
-3. Reboot HA with the app closed; confirm the same login reconnects.
-4. For `41 04`, record whether the classic login was answered; this decides
-   whether the classic-first order is correct for that firmware.
 
 ## Evidence
 

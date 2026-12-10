@@ -1,4 +1,4 @@
-# Cloud DP metadata and hardware test: ha-tuya-ble/ha_tuya_ble#320,
+# Cloud DP metadata: ha-tuya-ble/ha_tuya_ble#320,
 # @ShanePadellaro. Control ENUM order: open, stop, close, continue.
 # No battery. Direction DP5, fault DP12 and limits DP105 remain unmapped.
 # Work state DP7 is omitted: no verified numeric BLE report/order.

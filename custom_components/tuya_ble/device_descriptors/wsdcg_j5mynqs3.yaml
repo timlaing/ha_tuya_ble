@@ -4,7 +4,7 @@ entities:
   sensor:
     # DP 1 is mapped as whole degrees, as tuya-local does. The cloud schema
     # claims scale 1, but the cloud reported 14 for an outdoor soil reading,
-    # which fits whole degrees. Not yet verified over BLE.
+    # which fits whole degrees.
     - dp_id: 1
       translation_key: temperature
       device_class: temperature

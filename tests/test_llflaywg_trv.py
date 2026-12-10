@@ -213,7 +213,7 @@ async def test_enum_presets(hass: HomeAssistant, reported: bool) -> None:
 
 @pytest.mark.parametrize("temperature", [5.0, 20.5, 35.0])
 async def test_target_scale_and_bounds(hass: HomeAssistant, temperature: float) -> None:
-    """Software validates encoding only; hardware acceptance of DP2 is unverified."""
+    """Target writes encode the DP2 value with the expected scale and bounds."""
     device, coordinator, product = _context(hass)
     entity = _climate(hass, device, coordinator, product)
     assert (entity.min_temp, entity.max_temp, entity.target_temperature_step) == (

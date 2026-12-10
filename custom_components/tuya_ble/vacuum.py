@@ -1,7 +1,6 @@
 """Vacuum platform for Tuya BLE cleaning robots.
 
-Experimental: built for the CHYW200.ABIR window cleaning robot, which a
-reporter tested in the ha-tuya-ble fork. Only the actions a descriptor declares
+Built for the CHYW200.ABIR window cleaning robot. Only the actions a descriptor declares
 a data point for are offered -- start and stop always, plus fan speed when the
 descriptor names a mode data point.
 

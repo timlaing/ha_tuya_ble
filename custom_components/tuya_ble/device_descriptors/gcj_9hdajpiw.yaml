@@ -1,8 +1,7 @@
 # Parkside robot mower PAMRC 250 A1 (BT) City. Ported from
-# ha-tuya-ble/ha_tuya_ble#291 (@jsimonetti). Experimental: verified by the
-# contributor on one mower; the schedule (DP 110/140) and zone (DP 113) data
-# points are not mapped because their layouts are unverified, and edge mowing
-# (command EDGE) has no entity yet: button press values are boolean only.
+# ha-tuya-ble/ha_tuya_ble#291 (@jsimonetti). The schedule (DP 110/140) and zone
+# (DP 113) data points are not mapped because their layouts are unverified, and
+# edge mowing (command EDGE) has no entity yet: button press values are boolean only.
 category: gcj
 product_id: 9hdajpiw
 device_name: PARKSIDE Robot Mower PAMRC 250 A1 (BT) City

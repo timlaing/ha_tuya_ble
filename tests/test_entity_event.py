@@ -263,7 +263,7 @@ async def test_boolean_doorbell(hass: HomeAssistant) -> None:
 async def test_descriptors_battery_and_lookup(
     hass: HomeAssistant, product_id: str
 ) -> None:
-    """Both experimental products expose their battery and string click schema."""
+    """Both products expose their battery and string click schema."""
     entity = await _entity(hass)
     with (
         patch.object(type(entity.device), "category", property(lambda _: "wxkg")),

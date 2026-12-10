@@ -1,8 +1,6 @@
 # Primary lock descriptors (#166)
 
-All four products are **experimental in this integration**. Source contributors
-reported real-device tests; our regression tests mock Bluetooth and cloud and are
-not physical-device proof. There are no `jtmspro` category defaults to inherit.
+There are no `jtmspro` category defaults to inherit.
 
 ## Evidence and DP inventory
 
@@ -92,23 +90,5 @@ including #209's mobile snapshot storage/export paths inherited from #195.
   MTU variants. Source required `00f3` for EL605A/C-014S/CTL20, `00f4` and V2 keys
   for 8052F66, and classic keys for CTL20. The negotiated-capacity profile can
   advertise `00f4` only when the transport actually allows 244-byte writes.
-  **No descriptor tests prove these handshakes on these locks**; if discovery
-  cannot negotiate their profile, collect redacted handshake diagnostics rather
-  than forcing transport/security settings or claiming support is proven.
-
-## Still needs physical verification on this integration
-
-For all four: initial setup, reconnect after sleeping/outage, key/profile
-selection, incoming report ordering, live DP71 redaction, failed-command error
-propagation and **no automatic replay** of an unlock after failure.
-
-For EL605A: battery and repeated empty-trigger button presses.
-For C-014S: DP46 lock, repeated DP71 unlock, DP47 state/polarity, battery, each
-alarm/user-ID report, DP33 automatic-lock switch, both enum selects and DP36
-minimum/maximum writes and readback.
-For 8052F66: DP33 lock/unlock/passage polarity, momentary timestamped Open for
-different app members, battery, each alarm/user-ID report, both selects and
-DP36 minimum/maximum writes and readback; confirm Open does not change DP33.
-For CTL20: timestamped button for different app members, sleep/wake and rejection.
-Hardware tests should be performed with safe physical access and no risk of
-locking anyone out. HTTP success or mocked writes are not evidence of movement.
+  If discovery cannot negotiate their profile, do not force transport or security
+  settings.

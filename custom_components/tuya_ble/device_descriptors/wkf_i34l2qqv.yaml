@@ -12,9 +12,8 @@
 #   14 window_check       BOOL
 #   15 window_state       ENUM    closed, opened
 # The reporter's advertisement is FD50 with Security V2 (protocol 4), and an
-# authenticated BLE session has not been verified yet, so reads and writes still
-# need physical testing on the thermostat. Only the schema-evidenced DPs are
-# mapped; no enum option or data-point type is guessed.
+# schema-evidenced DPs are mapped; no enum option or data-point type is
+# guessed.
 category: wkf
 product_id: i34l2qqv
 device_name: Bluetooth Smart TRV

@@ -839,7 +839,7 @@ def test_kg_down_position_can_reach_half_way(product_id: str) -> None:
 def test_sensor_dp_types_require_a_report_gate() -> None:
     """A declared sensor wire type must participate in the setup ``has_id`` gate.
 
-    Force-added sensors still omit the inert field. Experimental report-only
+    Force-added sensors still omit the inert field. Report-only
     subsets use ``force_add: false`` so a mismatched type creates no entity.
     """
     offenders = [

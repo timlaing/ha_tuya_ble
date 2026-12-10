@@ -1,4 +1,4 @@
-"""Strict read-only report handlers for experimental schema-only subsets."""
+"""Strict read-only report handlers for schema-only subsets."""
 
 from __future__ import annotations
 

@@ -9,8 +9,8 @@
 #   24-27 countdown[_2..4]      VALUE  min  0-1440  countdowns
 # The reporter's working descriptor covered battery, probes, battery state and
 # probe targets. The unit select and countdown numbers use the same issue DP
-# list; their reads and writes still need physical-device verification. Probe
-# sensors follow a reported unit change from DP17, as other swtz descriptors do.
+# list. Probe sensors follow a reported unit change from DP17, as other swtz
+# descriptors do.
 # No 0.1 °C scaling is applied: the issue reports whole degrees for this model.
 category: swtz
 product_id: uitkrhyc

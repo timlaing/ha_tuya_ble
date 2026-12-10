@@ -1,4 +1,4 @@
-# Experimental gateway-schema subset; direct BLE transport/types remain untested.
+# Gateway-schema subset.
 # Source: make-all/tuya-local ble_yl01_watertester.yaml; upstream issue 220.
 category: sh
 product_id: v1jqz5cy

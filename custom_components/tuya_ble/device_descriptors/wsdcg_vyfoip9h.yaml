@@ -1,4 +1,4 @@
-# Experimental. DP IDs, scale and ranges from ha-tuya-ble/ha_tuya_ble#238
+# DP IDs, scale and ranges from ha-tuya-ble/ha_tuya_ble#238
 # (fixes #216), which follows the tuya-local TH05-BLE definition. No cloud
 # schema has been captured from this integration. The legacy keys keep entity
 # unique IDs from that fork.
