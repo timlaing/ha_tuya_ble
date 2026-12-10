@@ -98,7 +98,6 @@ async def eligible_flow(hass: HomeAssistant) -> tuple[Any, Any]:
 
     async def fail(*_args: Any, stages: Any = None, **_kwargs: Any) -> None:
         stages.append(ProbeStage.MISSING_SEC_KEY)
-        return None
 
     with (
         patch.object(flow, "_async_scan_device", return_value=scan),
