@@ -98,8 +98,8 @@ class TuyaBLESensorMapping:
     is_available: TuyaBLESensorIsAvailable = None
     # Descriptor-only fields (such as active_dp_id) for the read handler.
     handler_options: dict[str, Any] = field(default_factory=dict)
-    # Publish this data point only from a packet that contains no other
-    # data points, including when the value is unchanged.
+    # Publish from a packet of only opted-in data points. One id is published
+    # again even when it is unchanged. Several ids publish only a changed value.
     repeat_reports: bool = False
     repeat_report_dp_ids: frozenset[int] = field(default_factory=frozenset)
 
@@ -259,6 +259,17 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         """Return the data point id whose presence supersedes a restored value."""
         return self._mapping.dp_id
 
+    def _async_restore_allowed(self) -> bool:
+        """Return whether the last published value may be restored.
+
+        A repeat sensor restores until a live report has been accepted. The
+        status request started before platforms load can store a user id
+        first, and that stored point is not an accepted unlock.
+        """
+        if self._mapping.repeat_reports:
+            return self.native_value is None
+        return super()._async_restore_allowed()
+
     @property
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit the device last reported it is measuring in.
@@ -311,15 +322,7 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
 
     @property
     def available(self) -> bool:
-        """True when coordinator is connected and the availability predicate passes.
-
-        A repeat-report sensor stays available while the link is down. Going
-        unavailable and back would change the state from the last user id to
-        ``unavailable`` and then to that id again, which an unlock automation
-        cannot tell from a real unlock.
-        """
-        if self._mapping.repeat_reports:
-            return True
+        """True when the coordinator is up and the availability predicate passes."""
         result = super().available
         if result and self._mapping.is_available is not None:
             result = self._mapping.is_available(self, self._product)
@@ -341,34 +344,85 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         self._attr_force_update = False
 
     def _apply_repeat_report(self) -> None:
-        """Publish a live unlock, and ignore a status dump or an old replay.
+        """Publish one live unlock, and ignore a status dump or an old replay.
 
         The status command's own reply is only a result byte. The values come
         back as the same datapoint reports as a live push, so a dump is the
-        packet that also carries other data points. A report whose timestamp is
-        a unix time older than ``_REPEAT_REPORT_MAX_AGE`` is a replay of an
-        earlier event. Arrival-time stamps are current and are not treated as
-        stale.
+        packet that also carries other data points. One opted-in id is the
+        press, including the same user again. Several opted-in ids publish
+        only an id whose value changed, so a stale companion does not fire.
+        A unix event time older than ``_REPEAT_REPORT_MAX_AGE`` is a replay.
         """
-        if not self._repeat_report_should_force():
+        if not self._unlock_only_batch():
             return
         datapoint = self.device.datapoints[self._mapping.dp_id]
-        if datapoint is None or self._report_is_stale(datapoint):
+        if datapoint is None:
             return
+        if self._report_is_stale(datapoint):
+            self._log_stale_unlock(datapoint)
+            return
+        if not self._is_primary_unlock(datapoint):
+            return
+        incoming = self._incoming_native_value(datapoint)
         self._update_from_datapoint(datapoint)
+        # A value this sensor cannot represent must not republish the previous id.
+        if self.native_value != incoming:
+            return
         self._attr_force_update = True
 
-    def _repeat_report_should_force(self) -> bool:
-        """Return whether this batch is only opted-in data points.
+    def _unlock_only_batch(self) -> bool:
+        """Return whether this batch is only opted-in data points, including ours.
 
-        The data point has to be in the batch, and every data point in the
-        batch has to be opted in. An empty batch is not a repeat, and neither
-        is a status dump that also carries volume, lock settings or anything
-        else.
+        An empty batch is not a repeat, and neither is a status dump that also
+        carries volume, lock settings or anything else.
         """
         dp_ids = {update.dp_id for update in self._coordinator.last_updates}
         return self._mapping.dp_id in dp_ids and dp_ids.issubset(
             self._mapping.repeat_report_dp_ids
+        )
+
+    def _is_primary_unlock(self, datapoint: TuyaBLEDataPoint) -> bool:
+        """Return whether this sensor is the unlock the packet is reporting.
+
+        A single opted-in id is the event even when the user is unchanged.
+        When the packet carries several, only an id that differs from the
+        accepted value is the press.
+        """
+        dp_ids = {update.dp_id for update in self._coordinator.last_updates}
+        if len(dp_ids) == 1:
+            return True
+        return not self._value_already_accepted(datapoint)
+
+    def _value_already_accepted(self, datapoint: TuyaBLEDataPoint) -> bool:
+        """Return whether the sensor already shows the user id in this report."""
+        current = self.native_value
+        if current is None:
+            return False
+        return current == self._incoming_native_value(datapoint)
+
+    def _incoming_native_value(self, datapoint: TuyaBLEDataPoint) -> object:
+        """Return the native value this report would publish."""
+        if datapoint.dp_type == TuyaBLEDataPointType.DT_VALUE and isinstance(
+            datapoint.value, int
+        ):
+            return datapoint.value / self._mapping.coefficient
+        return datapoint.value
+
+    def _log_stale_unlock(self, datapoint: TuyaBLEDataPoint) -> None:
+        """Log when an unlock-only packet is older than the clock limit.
+
+        Every opted-in sensor sees the same packet. The lowest data point id
+        writes the line, so one replay is one warning.
+        """
+        dp_ids = {update.dp_id for update in self._coordinator.last_updates}
+        if self._mapping.dp_id != min(dp_ids):
+            return
+        _LOGGER.warning(
+            "%s: Ignoring unlock report for data point %s, "
+            "device clock is %.0f seconds behind",
+            self.device.address,
+            self._mapping.dp_id,
+            time.time() - datapoint.timestamp,
         )
 
     @staticmethod

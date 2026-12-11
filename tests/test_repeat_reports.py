@@ -3,11 +3,16 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
+import logging
+from struct import pack
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant, State
+import pytest
 from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from custom_components.tuya_ble import device_registry as dr
@@ -96,15 +101,45 @@ async def test_same_user_unlock_forces_a_state_write(hass: HomeAssistant) -> Non
     assert entity._attr_force_update is False
 
 
-async def test_several_unlock_ids_in_one_packet_still_force(
+async def test_unchanged_companion_is_not_a_second_unlock(
     hass: HomeAssistant,
 ) -> None:
-    """A packet of only unlock data points is still an unlock, not a status dump."""
+    """A new fingerprint id does not republish the password id carried with it."""
     entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
     _push(device, [(13, 7)])
     forced.clear()
     _push(device, [(12, 3), (13, 7)])
     assert entity.native_value == 7
+    assert forced == [False]
+
+
+async def test_changed_id_in_a_shared_packet_is_the_unlock(
+    hass: HomeAssistant,
+) -> None:
+    """The unlock id that changed is the one a shared packet publishes."""
+    entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 12)
+    _push(device, [(13, 7)])
+    assert forced == [False]
+    forced.clear()
+    _push(device, [(12, 3), (13, 7)])
+    assert entity.native_value == 3
+    assert forced == [True]
+
+
+async def test_shared_packet_of_unchanged_ids_is_not_an_unlock(
+    hass: HomeAssistant,
+) -> None:
+    """Several opted-in ids with no new value are not a press."""
+    entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    _push(device, [(13, 7)])
+    _push(device, [(12, 3)])
+    forced.clear()
+    _push(device, [(12, 3), (13, 7)])
+    assert entity.native_value == 7
+    assert forced == [False]
+    forced.clear()
+    _push(device, [(12, 3), (13, 9)])
+    assert entity.native_value == 9
     assert forced == [True]
 
 
@@ -166,6 +201,121 @@ async def test_stale_unix_time_is_not_a_live_unlock(hass: HomeAssistant) -> None
     assert forced == [False]
 
 
+async def test_dump_before_the_sensor_is_added_still_restores(
+    hass: HomeAssistant,
+) -> None:
+    """A status dump that lands before the sensor is added does not block restore."""
+    device, coordinator, product = _fb61(hass)
+    mapping = next(
+        item for item in sensor.get_mapping_by_device(device) if item.dp_id == 13
+    )
+    entity = TuyaBLESensor(hass, coordinator, device, product, mapping)
+    entity.hass = hass
+    entity.entity_id = "sensor.jtmspro_cwbkvo2r_13"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [(State(entity.entity_id, "5"), {"native_value": 5.0})],
+    )
+    _push(device, [(13, 9), (31, 2)])
+    assert entity._async_restore_allowed() is True
+    await entity.async_added_to_hass()
+    assert entity.native_value == 5.0
+    assert entity._async_restore_allowed() is False
+    await connect(coordinator)
+    _push(device, [(13, 4)])
+    assert entity.native_value == 4
+
+
+async def test_stored_point_blocks_restore_without_repeat_reports(
+    hass: HomeAssistant,
+) -> None:
+    """A sensor without the flag still yields once the data point exists."""
+    device, coordinator, _product = build_context(hass)
+    device.initialize_with_credentials(
+        make_credentials(category="ggq", product_id="jntxv3q4")
+    )
+    product = get_device_product_info(device)
+    mapping = next(
+        item for item in sensor.get_mapping_by_device(device) if item.dp_id == 112
+    )
+    assert mapping.repeat_reports is False
+    assert mapping.restore is True
+    entity = TuyaBLESensor(hass, coordinator, device, product, mapping)
+    entity.hass = hass
+    entity.entity_id = "sensor.ggq_operation"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [(State(entity.entity_id, "idle"), {"native_value": "idle"})],
+    )
+    assert entity._async_restore_allowed() is True
+    _push(device, [(112, 0)])
+    assert entity._async_restore_allowed() is False
+    await entity.async_added_to_hass()
+    assert entity.native_value is None
+    _push(device, [(112, 1)])
+    assert entity.native_value == 1
+    assert entity.native_value != "idle"
+
+
+async def test_signed_event_time_rejects_a_replayed_unlock(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A signed unlock-only packet keeps its event time and is not republished."""
+    entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    _push(device, [(13, 7)])
+    forced.clear()
+    signed = int(time.time()) - 600
+    with caplog.at_level(logging.WARNING):
+        device._handle_receive_sign_time_dp(1, _sign_time_payload([(13, 42)], signed))
+        await asyncio.sleep(0)
+    stored = device.datapoints[13]
+    assert stored is not None
+    assert stored.timestamp == float(signed)
+    assert entity.native_value == 7
+    assert forced == [False]
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "Ignoring unlock report for data point 13" in message for message in messages
+    )
+    assert any("device clock is" in message for message in messages)
+    assert all("42" not in message for message in messages)
+
+
+async def test_stale_shared_packet_is_logged_by_the_lowest_id(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One stale packet is one warning, written by the lowest data point id."""
+    entity, device, forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    _push(device, [(13, 7)])
+    forced.clear()
+    signed = int(time.time()) - 600
+    with caplog.at_level(logging.WARNING):
+        device._handle_receive_sign_time_dp(
+            1, _sign_time_payload([(12, 3), (13, 42)], signed)
+        )
+        await asyncio.sleep(0)
+    assert entity.native_value == 7
+    assert forced == [False]
+    assert "Ignoring unlock report" not in caplog.text
+
+
+async def test_fresh_signed_event_time_is_a_live_unlock(hass: HomeAssistant) -> None:
+    """A recent signed event time is the press, not the moment the packet arrived."""
+    entity, device, forced = await _listening(
+        hass, "jtmspro", "cwbkvo2r", 13, restored=1.0
+    )
+    signed = int(time.time()) - 30
+    device._handle_receive_sign_time_dp(1, _sign_time_payload([(13, 3)], signed))
+    await asyncio.sleep(0)
+    stored = device.datapoints[13]
+    assert stored is not None
+    assert stored.timestamp == float(signed)
+    assert entity.native_value == 3
+    assert forced == [True]
+
+
 async def test_fresh_unix_time_is_a_live_unlock(hass: HomeAssistant) -> None:
     """A current unix event time is published, including over a restored id."""
     entity, device, forced = await _listening(
@@ -187,12 +337,23 @@ async def test_live_batch_without_a_stored_datapoint_is_ignored(
     assert entity._attr_force_update is False
 
 
-async def test_fb61_sensor_stays_available_when_the_link_is_down(
+async def test_repeat_sensor_follows_coordinator_and_when(
     hass: HomeAssistant,
 ) -> None:
-    """A dropped link must not turn the last user id into unavailable."""
+    """Availability stays with the coordinator and any when handler."""
     entity, _device, _forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    assert entity.available is True
     entity.coordinator._disconnected = True
+    assert entity.available is False
+    entity.coordinator._disconnected = False
+    assert entity.available is True
+    entity._mapping = replace(
+        entity._mapping, is_available=lambda _sensor, _product: False
+    )
+    assert entity.available is False
+    entity._mapping = replace(
+        entity._mapping, is_available=lambda _sensor, _product: True
+    )
     assert entity.available is True
     other, _other_device, _other_forced = await _listening(
         hass, "jtmspro", "dappsdq4", 12
@@ -297,3 +458,55 @@ def _push(
         assert datapoint is not None
         points.append(datapoint)
     device._fire_callbacks(points)
+
+
+def _sign_time_payload(points: list[tuple[int, int]], timestamp: int) -> bytes:
+    """Build a signed timestamped report body for the given value data points."""
+    body = pack(">HB", 1, 0) + pack(">BI", 1, timestamp)
+    for dp_id, value in points:
+        body += pack(">BBBi", dp_id, TuyaBLEDataPointType.DT_VALUE.value, 4, value)
+    return body
+
+
+async def test_unrepresentable_value_does_not_republish_the_previous_id(
+    hass: HomeAssistant,
+) -> None:
+    """A value the sensor cannot store is not published as the previous user."""
+    entity, device, _forced = await _listening(hass, "jtmspro", "cwbkvo2r", 13)
+    _push(device, [(13, 7)])
+    device.datapoints.update_from_device(
+        13,
+        time.time(),
+        0,
+        TuyaBLEDataPointType.DT_VALUE,
+        "abc",
+        None,
+    )
+    companion = device.datapoints.update_from_device(
+        12,
+        time.time(),
+        0,
+        TuyaBLEDataPointType.DT_VALUE,
+        1,
+        None,
+    )
+    point = device.datapoints[13]
+    assert point is not None
+    entity.coordinator.last_updates = (companion, point)
+    entity._apply_repeat_report()
+    assert entity.native_value == 7
+    assert entity._attr_force_update is False
+    device.datapoints.update_from_device(
+        13,
+        time.time(),
+        0,
+        TuyaBLEDataPointType.DT_STRING,
+        "xyz",
+        None,
+    )
+    point = device.datapoints[13]
+    assert point is not None
+    entity.coordinator.last_updates = (companion, point)
+    entity._apply_repeat_report()
+    assert entity.native_value == "xyz"
+    assert entity._attr_force_update is True
