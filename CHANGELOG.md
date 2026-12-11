@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Added
 
+- **Temperature Humidity Sensor (`wsdcg` / `ccqhvfjx`, #282, experimental)**: temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), from the reporter's BLE debug logs. DPs 9, 23 and 24 stay unmapped because their meaning is unconfirmed. Not yet verified on a device through this integration.
 - **Bluetooth Smart TRV (`wkf` / `i34l2qqv`, #269, experimental)**: Auto-mode climate with target temperature (5–35 °C, 0.5 °C steps) and measured temperature, heating/idle action from the work state, child-lock and window-check switches, upper/lower temperature limits, battery, work-state and window-state diagnostics, from the reporter's Tuya cloud schema. The FD50/Security V2 handshake and every local read/write still need physical verification.
 - **Drawer Lock (`jtmspro` / `ahz7wpy9`, #257, experimental)**: battery, motor state, door status and last-used Bluetooth/remote-phone user IDs (disabled by default), from the reporter's cloud schema. DP71 `ble_unlock_check` is redacted from logs and diagnostics; no unlock command is exposed until a payload is captured and the handshake completes. The handshake fix is separate and physical operation is unverified.
 - **Maxmarr tubular motor (`cl` / `mnet9kgf`)**: limit setting (DP 16), run mode (DP 103) and speed (DP 105) selects from the full data model in #270. Angle (DP 101), Reset and copy-remote stay unmapped because their real unit or write semantics are unconfirmed.

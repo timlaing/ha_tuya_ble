@@ -1,0 +1,28 @@
+# Experimental. DP IDs and scale from the reporter's BLE debug logs in issue
+# #282 (four sensors): DP 1 is temperature x10 (176 -> 17.6 °C), DP 2 humidity
+# and DP 4 battery, both whole percentages. DPs 9, 23 and 24 are left unmapped
+# because their meaning is unconfirmed. Not yet verified on a device through
+# this integration.
+category: wsdcg
+product_id: ccqhvfjx
+device_name: Temperature Humidity Sensor
+model_name: ccqhvfjx
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+    - dp_id: 2
+      translation_key: humidity
+      device_class: humidity
+      unit: "%"
+      state_class: measurement
+    - dp_id: 4
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
