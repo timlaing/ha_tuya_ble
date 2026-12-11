@@ -1,0 +1,42 @@
+# cspell:ignore pufry
+# Luminea Home Control ZX-7662 (sold by Pearl), advertised as "TH05",
+# protocol 4.2. Verified on two devices from Home Assistant diagnostics (cloud
+# schema status_range + local_strategy, product_id 2u2pufry) and live readings:
+# DP 1 va_temperature is an Integer with scale 1 (raw -99..600 is -9.9..60.0
+# °C), DPs 2 (va_humidity) and 4 (battery_percentage) are scale 0
+# percentages, and DP 9 temp_unit_convert is the c/f enum (the only cloud
+# `function`). DPs 23/24 appear in live values but have no schema metadata, so
+# no calibration entities are exposed. Same layout as wsdcg_zqeaw7pi.
+category: wsdcg
+product_id: 2u2pufry
+device_name: TH05 Temperature Humidity Sensor
+model_name: ZX-7662
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      # The device reports in whichever unit DP 9 holds.
+      unit_dp_id: 9
+    - dp_id: 2
+      translation_key: humidity
+      device_class: humidity
+      unit: "%"
+      state_class: measurement
+    - dp_id: 4
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+  select:
+    # ENUM c / f, the only cloud `function`; disabled by default.
+    - dp_id: 9
+      translation_key: temperature_unit
+      options:
+        - °C
+        - °F
+      enabled_by_default: false
