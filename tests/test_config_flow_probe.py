@@ -121,7 +121,11 @@ class RemovalSetupGate:
         return self.discovery
 
     async def lookup_credentials(
-        self, _uuid: str, *, force_update: bool = False
+        self,
+        _uuid: str,
+        *,
+        force_update: bool = False,
+        product_id: str | None = None,  # pylint: disable=unused-argument
     ) -> TuyaBLEDeviceCredentials | None:
         """Let cached and forced lookups finish after their flow is removed."""
         self.lookup_calls += 1
