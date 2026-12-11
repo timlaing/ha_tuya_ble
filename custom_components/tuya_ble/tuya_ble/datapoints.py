@@ -528,30 +528,37 @@ class TuyaBLEDataPoints:
                 TypeError,
                 asyncio.CancelledError,
             ):
-                reverted: list[int] = []
-                kept: list[int] = []
-                for dp, previous, revision in applied:
-                    if dp.revision != revision:
-                        kept.append(dp.dp_id)
-                        continue
-                    dp.set_value_no_notify(previous)
-                    reverted.append(dp.dp_id)
-                if reverted:
-                    _LOGGER.warning(
-                        "%s: Update of datapoints %s failed, local values reverted",
-                        self._owner.address,
-                        reverted,
-                    )
-                if kept:
-                    _LOGGER.debug(
-                        "%s: Datapoints %s changed while the update was pending, "
-                        "keeping the newer values",
-                        self._owner.address,
-                        kept,
-                    )
+                self._revert_applied(applied)
                 raise
             finally:
                 # A write type only applies to its own pending write, whether
                 # it succeeded, rolled back or failed unexpectedly.
                 for dp, _previous, _revision in applied:
                     dp.clear_write_type()
+
+    def _revert_applied(
+        self,
+        applied: list[tuple[TuyaBLEDataPoint, bytes | bool | int | str, int]],
+    ) -> None:
+        """Undo applied updates whose data point has not changed again."""
+        reverted: list[int] = []
+        kept: list[int] = []
+        for dp, previous, revision in applied:
+            if dp.revision != revision:
+                kept.append(dp.dp_id)
+                continue
+            dp.set_value_no_notify(previous)
+            reverted.append(dp.dp_id)
+        if reverted:
+            _LOGGER.warning(
+                "%s: Update of datapoints %s failed, local values reverted",
+                self._owner.address,
+                reverted,
+            )
+        if kept:
+            _LOGGER.debug(
+                "%s: Datapoints %s changed while the update was pending, "
+                "keeping the newer values",
+                self._owner.address,
+                kept,
+            )
