@@ -148,12 +148,24 @@ def _key_command(locked: bool, code: str) -> bytes:
     )
 
 
-def _key_reply_accepted(report: TuyaBLEReport) -> bool | None:
-    """Classify an exact wire reply without exposing or normalizing its bytes."""
+def _key_reply_payload(report: TuyaBLEReport) -> bytes | None:
+    """Return the exact three-byte RAW reply payload, or None if malformed."""
     value = report.reported_value
     if report.dp_type != TuyaBLEDataPointType.DT_RAW or not isinstance(value, bytes):
-        return False
+        return None
     if len(value) != 3:
+        return None
+    return value
+
+
+def _key_reply_accepted(report: TuyaBLEReport) -> bool | None:
+    """Classify an exact wire reply without exposing or normalizing its bytes.
+
+    A malformed reply is a failure (``False``) so the setup stays fail-closed;
+    a well-formed reply for another member is unrelated (``None``).
+    """
+    value = _key_reply_payload(report)
+    if value is None:
         return False
     if value[1:] != _KEY_MEMBER_ID.to_bytes(2, "big"):
         return None
@@ -241,9 +253,11 @@ async def _drain_abandoned_replies(
     A late reply is indistinguishable from a fresh one by its content, so it
     is consumed here, before the next sequence snapshots the baseline. Waits at
     most one quiet period per report within an overall budget. Best effort: a
-    failure is logged and never stops the new sequence.
+    failure is logged and never stops the new sequence. The marker survives a
+    cancelled or failed drain, advanced to the last scanned report, so a third
+    attempt still drains the reply this one did not.
     """
-    abandoned = _ABANDONED_SETUP_REVISIONS.pop(device, None)
+    abandoned = _ABANDONED_SETUP_REVISIONS.get(device)
     if abandoned is None:
         return
     revision = abandoned
@@ -254,6 +268,7 @@ async def _drain_abandoned_replies(
             arrived.set()
 
     remove = device.register_callback(receive)
+    completed = False
     try:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _KEY_REPLY_BUDGET
@@ -276,10 +291,15 @@ async def _drain_abandoned_replies(
                     await arrived.wait()
             except TimeoutError:
                 break
+        completed = True
     except Exception:  # pylint: disable=broad-except
         _LOGGER.debug("Draining queued key replies failed", exc_info=True)
     finally:
         remove()
+        if completed:
+            _ABANDONED_SETUP_REVISIONS.pop(device, None)
+        else:
+            _ABANDONED_SETUP_REVISIONS[device] = revision
 
 
 async def _confirm_key_command(
@@ -316,6 +336,10 @@ async def _confirm_key_command(
             )
             if report is not None:
                 revision = report.report_revision
+                if _key_reply_payload(report) is None:
+                    # A malformed DP 61 report is not a status reply: keep
+                    # waiting for a well-formed one within the budget.
+                    continue
                 accepted = _key_reply_accepted(report)
                 if accepted is None:
                     continue
@@ -351,31 +375,43 @@ async def _send_keyed_pair(
         reply.begin(datapoint)
         return {datapoint.dp_id: payload}
 
+    command_revision = 0
+
     def command_values() -> dict[int, bytes | bool | int | str]:
+        nonlocal command_revision
         reply.ensure_connected(key_set=True)
+        # A DP 61 report may have replaced the cached type during setup; the
+        # command itself is always RAW.
+        # pylint: disable-next=protected-access
+        command_point._type = TuyaBLEDataPointType.DT_RAW
+        command_revision = command_point.report_revision
         return command
 
     remove_report = device.register_callback(reply.receive)
     remove_disconnect = device.register_disconnected_callback(reply.disconnected)
+    setup_confirmed = False
     try:
         await device.set_multiple_values(setup_values)
         try:
             accepted = await asyncio.wait_for(reply.result, _KEY_SETUP_TIMEOUT)
         except TimeoutError:
-            _ABANDONED_SETUP_REVISIONS[device] = reply.revision
             raise HomeAssistantError(
                 "Cabinet key setup was not confirmed; command was not sent."
             ) from None
+        setup_confirmed = True
         if not accepted:
             if reply.connection_lost:
                 _ABANDONED_SETUP_REVISIONS[device] = reply.revision
             raise HomeAssistantError(_KEY_SETUP_FAILED)
-        command_revision = command_point.report_revision
         await device.set_multiple_values(command_values)
         await _confirm_key_command(device, command_point, command_revision)
     finally:
         remove_report()
         remove_disconnect()
+        # A sent setup without a definitive reply may still be answered later:
+        # keep its revision so the next sequence drains that reply first.
+        if reply.active and not setup_confirmed:
+            _ABANDONED_SETUP_REVISIONS[device] = reply.revision
         reply.result.cancel()
 
 

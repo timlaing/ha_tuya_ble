@@ -617,3 +617,135 @@ async def test_stale_command_reply_does_not_reject_the_new_command(
     with patch.object(device, "send_datapoints", side_effect=send):
         await entity.async_unlock()
     assert writes == [[60], [61]]
+
+
+async def test_malformed_command_reply_does_not_reject_the_unlock(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A malformed DP61 report is skipped; a later success still confirms."""
+    entity, device = cabinet
+    writes: list[list[int]] = []
+
+    async def send(ids: list[int]) -> None:
+        writes.append(ids)
+        if ids == [60]:
+            _report(device, SUCCESS)
+        elif ids == [61]:
+            _report(device, b"\x00\x00", dp_id=61)
+            _report(device, SUCCESS, dp_id=61)
+
+    with patch.object(device, "send_datapoints", side_effect=send):
+        await entity.async_unlock()
+    assert writes == [[60], [61]]
+
+
+async def test_command_reply_while_write_is_queued_is_not_checked(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """The DP61 baseline is taken after the shared write lock, as for DP60."""
+    entity, device = cabinet
+    device.datapoints.get_or_create(33, TuyaBLEDataPointType.DT_BOOL, False)
+    writes: list[list[int]] = []
+    setup_sent = asyncio.Event()
+    unrelated_occupied = asyncio.Event()
+    release_setup = asyncio.Event()
+    release_unrelated = asyncio.Event()
+
+    async def send(ids: list[int]) -> None:
+        writes.append(ids)
+        if ids == [60]:
+            _report(device, SUCCESS)
+            setup_sent.set()
+            await release_setup.wait()
+        elif ids == [33]:
+            unrelated_occupied.set()
+            await release_unrelated.wait()
+        elif ids == [61]:
+            _report(device, SUCCESS, dp_id=61)
+
+    with patch.object(device, "send_datapoints", side_effect=send):
+        unlock = asyncio.create_task(entity.async_unlock())
+        await setup_sent.wait()
+        unrelated = asyncio.create_task(device.set_multiple_values({33: True}))
+        await asyncio.sleep(0)  # the unrelated write queues on the shared lock
+        release_setup.set()
+        await unrelated_occupied.wait()
+        _report(device, b"\x02\x00\x07", dp_id=61)
+        release_unrelated.set()
+        await unrelated
+        await unlock
+    assert writes == [[60], [33], [61]]
+
+
+async def test_command_is_sent_as_raw_after_a_bitmap_report(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A DP61 report's type cannot change the type of the outgoing command."""
+    entity, device = cabinet
+    sent_types: list[TuyaBLEDataPointType] = []
+
+    async def send(ids: list[int]) -> None:
+        if ids == [60]:
+            _report(device, SUCCESS)
+            _report(device, b"\x00\x00\x07", TuyaBLEDataPointType.DT_BITMAP, dp_id=61)
+        elif ids == [61]:
+            point = device.datapoints[61]
+            assert point is not None
+            sent_types.append(point.dp_type)
+            _report(device, SUCCESS, dp_id=61)
+
+    with patch.object(device, "send_datapoints", side_effect=send):
+        await entity.async_unlock()
+    assert sent_types == [RAW]
+
+
+async def test_cancelled_setup_reply_is_drained_before_the_next_key(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A DP60 acceptance for a cancelled attempt cannot confirm the retry."""
+    entity, device = cabinet
+    task = asyncio.create_task(entity.async_unlock())
+    await asyncio.sleep(0)
+    assert device.sent == [[60]]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    device.sent.clear()
+    retry = asyncio.create_task(entity.async_unlock())
+    await asyncio.sleep(0)  # the retry is draining the abandoned revision
+    _report(device, SUCCESS)  # the cancelled attempt's late acceptance
+    await _wait_for_sends(device, 1)
+    await asyncio.sleep(0.02)  # the late acceptance must not release DP61
+    assert device.sent == [[60]]
+    assert not retry.done()
+    _report(device, SUCCESS)
+    await retry
+    assert device.sent == [[60], [61]]
+
+
+async def test_cancelled_drain_keeps_the_abandoned_reply_for_the_next_key(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A cancelled drain does not forget the reply it has not consumed yet."""
+    entity, device = cabinet
+    with (
+        patch(f"{COMMAND_MODULE}._KEY_SETUP_TIMEOUT", 0.01),
+        pytest.raises(HomeAssistantError),
+    ):
+        await entity.async_unlock()
+    retry = asyncio.create_task(entity.async_unlock())
+    await asyncio.sleep(0)  # the retry starts draining, then is cancelled
+    retry.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await retry
+    device.sent.clear()
+    third = asyncio.create_task(entity.async_unlock())
+    await asyncio.sleep(0)
+    _report(device, SUCCESS)  # the abandoned attempt's acceptance
+    await _wait_for_sends(device, 1)
+    await asyncio.sleep(0.02)  # the abandoned acceptance must not release DP61
+    assert device.sent == [[60]]
+    assert not third.done()
+    _report(device, SUCCESS)
+    await third
+    assert device.sent == [[60], [61]]
