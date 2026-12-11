@@ -1,0 +1,47 @@
+# Issue 257 cloud schema only: the BLE handshake has not completed, so there is
+# no report, unlock capture or physical test.
+# DP8 residual_electricity VALUE 0..100, scale 0, step 1, %, status only.
+# DP19 unlock_ble VALUE 0..999, user-id diagnostic, status only.
+# DP40 closed_opened ENUM, 3 schema values, status only.
+# DP47 lock_motor_state BOOL, status only; no locked polarity is evidenced.
+# DP62 unlock_phone_remote VALUE, user-id diagnostic, status only.
+# DP71 ble_unlock_check RAW, function and status, sensitive; no validated
+# unlock command was captured, so it is not exposed as an entity.
+# Function-only DPs 1/2/3/54/61/70/73 are omitted: their payloads are unknown,
+# and DP72 unlock_record_check is omitted because its raw record is unverified.
+category: jtmspro
+product_id: ahz7wpy9
+device_name: Drawer Lock
+model_name: ahz7wpy9
+sensitive_dp_ids: [71]
+entities:
+  binary_sensor:
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 19
+      translation_key: unlock_ble
+      icon: mdi:bluetooth
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      options: [unknown, open, closed]
+      entity_category: diagnostic
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
