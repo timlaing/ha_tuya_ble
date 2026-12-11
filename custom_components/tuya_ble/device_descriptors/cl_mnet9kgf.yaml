@@ -46,3 +46,35 @@ entities:
       options:
         - Forward
         - Back
+    # Additional data model from issue #270 (abilityId is the dp_id).
+    # DP 16 sets the limit positions, DP 105 the motor speed and DP 103
+    # chooses pointing vs continuous running.
+    - dp_id: 16
+      dp_type: 4
+      name: Limit setting
+      icon: mdi:arrow-expand-vertical
+      entity_category: config
+      options:
+        - up
+        - down
+        - remove_top_bottom
+    - dp_id: 103
+      dp_type: 4
+      name: Run mode
+      icon: mdi:run
+      entity_category: config
+      options:
+        - continue
+        - crawl
+    - dp_id: 105
+      dp_type: 4
+      name: Speed
+      icon: mdi:speedometer
+      entity_category: config
+      options:
+        - fast
+        - medium
+        - slow
+# Not mapped from #270: DP 101 angle (scale 1 over a 1-10 range, so the real
+# unit is ambiguous), DP 102 Reset and DP 104 copy_rf (enum commands with no
+# generic write handler).
