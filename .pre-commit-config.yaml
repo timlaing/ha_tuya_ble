@@ -104,7 +104,7 @@ repos:
           - pytest
           - pytest-asyncio
           - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.11.3
+          - pytest-homeassistant[bluetooth]==2026.12.1
           - pytest-timeout==2.4.0
           - ruff
           - serialx
@@ -133,7 +133,7 @@ repos:
           - pytest
           - pytest-asyncio
           - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.11.3
+          - pytest-homeassistant[bluetooth]==2026.12.1
           - pytest-timeout==2.4.0
           - ruff
           - serialx
@@ -164,7 +164,7 @@ repos:
           - pytest
           - pytest-asyncio
           - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.11.3
+          - pytest-homeassistant[bluetooth]==2026.12.1
           - pytest-timeout==2.4.0
           - ruff
           - serialx
