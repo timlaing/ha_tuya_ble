@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Added
 
+- **Luminea Home Control ZX-7662 (`wsdcg` / `2u2pufry`)**: temperature (DP 1, tenths of a degree), humidity (DP 2), battery (DP 4) and a disabled-by-default °C/°F select (DP 9), from the device's cloud schema in Home Assistant diagnostics and verified with live readings on two devices. Same layout as `zqeaw7pi`.
 - **Temperature Humidity Sensor (`wsdcg` / `ccqhvfjx`, #282, experimental)**: temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), from the reporter's BLE debug logs. DPs 9, 23 and 24 stay unmapped because their meaning is unconfirmed.
 - **Bluetooth Smart TRV (`wkf` / `i34l2qqv`, #269, experimental)**: Auto-mode climate with target temperature (5–35 °C, 0.5 °C steps) and measured temperature, heating/idle action from the work state, child-lock and window-check switches, upper/lower temperature limits, battery, work-state and window-state diagnostics, from the reporter's Tuya cloud schema.
 - **Drawer Lock (`jtmspro` / `ahz7wpy9`, #257, experimental)**: battery, motor state, door status and last-used Bluetooth/remote-phone user IDs (disabled by default), from the reporter's cloud schema. DP71 `ble_unlock_check` is redacted from logs and diagnostics; no unlock command is exposed until a payload is captured and the handshake completes. The handshake fix is separate.
