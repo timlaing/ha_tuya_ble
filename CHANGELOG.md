@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning].
 - **Bluetooth Cabinet Lock (`ms` / `gumrixyt`, #220, experimental)**: replace the non-existent DP 47 lock/switch and DP 40 door sensor with the firmware's actual schema: battery DP 8, low-battery alarm DP 21, the writable automatic-lock switch DP 33, and lock/unlock/Open through the passwordless DP 60/61 one-time key pair. The key DPs are redacted and the lock state stays unknown until a bolt report is verified. The key command format follows the standard Tuya BLE lock protocol documented by tuya-local, but has not been proven on this hardware here.
 - **One-time app login (#211)**: when Bluetooth verification fails and a device is added anyway, persist the keys retrieved from the Tuya/Smart Life app instead of falling back to the original cloud keys. This keeps the Security V2 key that the app login was performed to obtain.
 
+- **Light colour temperature stays within the device scale**: lights declare their 2702–6535 K range, so Home Assistant no longer offers 2000–2700 K, and an out-of-range request is clamped instead of sending a negative value.
+- **Brightness changes work in colour mode**: changing only the brightness of a light in colour mode rewrites the V field of its colour data, keeping hue and saturation, instead of writing the white brightness data point that does not dim the colour.
+- **Light commands report failures**: turning a light on or off now waits for the device, so a Bluetooth failure reaches the service call as an error instead of being lost in a background task.
+- **Connection attempts are serialised per adapter**: devices behind different Bluetooth adapters or proxies no longer wait on each other's connection attempts.
+- **No error log when stopping during a connection**, and the first connection no longer sends a second, overlapping status request.
+- **Development setup**: `requirements-dev.txt` includes the runtime requirements, so the documented setup installs `tuya-mobile`.
+
 ## [2.10.0] - 2026-11-22
 
 This full release gathers the six 2.10.0 beta builds into one stable release. It adds Tuya BLE protocol v4 support with Security V2 login, broader device and descriptor coverage, on-demand connections, and lock, light, climate and event platforms. The experimental devices still need physical hardware validation on this integration; Security V2 and the newer protocol-4 firmware have not been confirmed on real hardware.

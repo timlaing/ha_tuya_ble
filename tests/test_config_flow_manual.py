@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 import logging
 import time
@@ -89,7 +89,7 @@ def verification(
     discovery: Any,
     outcome: ProbeOutcome = ProbeOutcome.MATCHED,
     mapped: frozenset[int] = frozenset({1, 2}),
-) -> Iterator[AsyncMock]:
+) -> Generator[AsyncMock]:
     """Mock scanning, the registry and the authenticated Bluetooth read."""
     with (
         patch.object(flow, "_async_scan_device", return_value=discovery),

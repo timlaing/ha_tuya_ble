@@ -55,7 +55,22 @@ _FINGERBOT_TOUCH_DISCONNECT_TIMEOUT = 5.0
 # settling the proxy slot. Leave headroom without making teardown unbounded.
 _DISCARDED_CLIENT_CLEANUP_TIMEOUT = 30.0
 
+# Connection attempts are serialised per Bluetooth adapter or proxy, since one
+# adapter handles a single connection attempt well at a time. Attempts through
+# different adapters run in parallel, so a slow device behind one proxy does not
+# hold up devices behind another. A device whose adapter is unknown shares the
+# fallback lock.
 global_connect_lock = asyncio.Lock()
+_source_connect_locks: dict[str, asyncio.Lock] = {}
+
+
+def connect_lock_for(ble_device: BLEDevice) -> asyncio.Lock:
+    """Return the lock that serialises connection attempts through this adapter."""
+    details = getattr(ble_device, "details", None)
+    source = details.get("source") if isinstance(details, dict) else None
+    if not isinstance(source, str) or not source:
+        return global_connect_lock
+    return _source_connect_locks.setdefault(source, asyncio.Lock())
 
 
 @dataclass
@@ -664,6 +679,11 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             if self._await_fd50_identity():
                 raise TuyaBLEDeviceError(0)
             await self._connect_with_retries()
+        if self._expected_disconnect:
+            # Stopped while connecting: the attempt gave up on purpose, so there
+            # is no failure to report.
+            _LOGGER.debug("%s: Connection attempt stopped", self.address)
+            return
         self._log_connection_status()
 
     def _is_ready(self) -> bool:
@@ -765,7 +785,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
     ) -> BleakClientWithServiceCache | None:
         """Try to establish a BLE connection. Returns client or None."""
         try:
-            async with global_connect_lock:
+            async with connect_lock_for(self._ble_device):
                 if self._expected_disconnect or self._connection_cleanup.blocked():
                     return None
                 _LOGGER.debug("%s: Connecting; RSSI: %s", self.address, self.rssi)

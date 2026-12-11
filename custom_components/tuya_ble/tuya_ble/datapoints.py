@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import logging
@@ -429,7 +429,7 @@ class TuyaBLEDataPoints:
         self,
         updates: Iterable[tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue]]
         | Callable[[], Iterable[tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue]]],
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None]:
         """Apply `updates` locally and undo them if the block fails.
 
         Local values are applied optimistically, before the device has accepted

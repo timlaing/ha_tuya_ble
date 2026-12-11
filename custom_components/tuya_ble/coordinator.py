@@ -52,6 +52,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._poll_interval = 0
         self._unsub_disconnect: CALLBACK_TYPE | None = None
         self._status_task: asyncio.Task[None] | None = None
+        self._link_opening_request: asyncio.Task[None] | None = None
         self._dp_classification: tuple[bool, frozenset[int]] | None = None
         self._reported_unmapped: dict[int, tuple[str, bytes]] = {}
         # Reports are visible only during their synchronous listener dispatch.
@@ -245,15 +246,36 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if newly_linked:
                 _LOGGER.debug("%s: Connected on demand", self.device.address)
                 # The status request that opened this link is still in flight.
-                if self._status_task is None or self._status_task.done():
+                if (
+                    self._status_task is None or self._status_task.done()
+                ) and not self._adopt_link_opening_request():
                     self._async_request_status()
                 self.async_update_listeners()
             return
         if self._disconnected:
             self._disconnected = False
             _LOGGER.debug("%s: Connected", self.device.address)
-            self._async_request_status()
+            if not self._adopt_link_opening_request():
+                self._async_request_status()
             self.async_update_listeners()
+
+    @callback
+    def async_track_status_request(self, task: asyncio.Task[None]) -> None:
+        """Note a status request started elsewhere, such as the initial update.
+
+        A connection it opens then does not trigger a second, overlapping
+        status request, since that request is still about to be sent.
+        """
+        self._link_opening_request = task
+
+    def _adopt_link_opening_request(self) -> bool:
+        """Return whether a tracked external status request opened this link.
+
+        It is adopted at most once: a later connection requests status again.
+        """
+        task = self._link_opening_request
+        self._link_opening_request = None
+        return task is not None and not task.done()
 
     @callback
     def _async_request_status(self) -> None:

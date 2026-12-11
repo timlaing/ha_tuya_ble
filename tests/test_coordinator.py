@@ -891,3 +891,67 @@ async def test_start_on_demand_without_poll(hass: HomeAssistant) -> None:
         _start_on_demand(coordinator, poll_interval=0)
     track_interval.assert_not_called()
     assert coordinator.poll_interval == 0
+
+
+# --- status request that opened the link ---
+
+
+async def _pending() -> None:
+    """Stay in flight like a status request awaiting its connection."""
+    await asyncio.Event().wait()
+
+
+async def test_connect_opened_by_tracked_request_skips_second_status(
+    hass: HomeAssistant,
+) -> None:
+    """The initial update that opened the link is not followed by a second one."""
+    coordinator, device = _make_coord(hass)
+    opening = asyncio.create_task(_pending())
+    coordinator.async_track_status_request(opening)
+
+    coordinator._async_handle_connect()
+    await asyncio.sleep(0)
+    assert not cast(StatusRecordingDevice, device).status_requests
+
+    # A later reconnection requests status again: the request is adopted once.
+    coordinator._disconnected = True
+    coordinator._async_handle_connect()
+    await hass.async_block_till_done()
+    assert cast(StatusRecordingDevice, device).status_requests == [1]
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+
+
+async def test_connect_after_tracked_request_finished_requests_status(
+    hass: HomeAssistant,
+) -> None:
+    """A tracked request that already ended does not stand in for a new one."""
+    coordinator, device = _make_coord(hass)
+
+    async def _done() -> None:
+        return None
+
+    finished = asyncio.create_task(_done())
+    await finished
+    coordinator.async_track_status_request(finished)
+
+    coordinator._async_handle_connect()
+    await hass.async_block_till_done()
+    assert cast(StatusRecordingDevice, device).status_requests == [1]
+
+
+async def test_on_demand_connect_opened_by_tracked_request_skips_status(
+    hass: HomeAssistant,
+) -> None:
+    """On demand, the initial update that opened the link is not repeated."""
+    coordinator, device = _make_on_demand_coord(hass)
+    opening = asyncio.create_task(_pending())
+    coordinator.async_track_status_request(opening)
+
+    coordinator._async_handle_connect()
+    await asyncio.sleep(0)
+    assert not device.status_requests
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening

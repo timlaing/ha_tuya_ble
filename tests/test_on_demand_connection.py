@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import logging
 from typing import Any, cast
@@ -100,7 +100,7 @@ class _Link:
 @contextmanager
 def _linked(
     dev: TuyaBLEDevice, count: int = 2
-) -> Iterator[tuple[_Link, MagicMock | AsyncMock]]:
+) -> Generator[tuple[_Link, MagicMock | AsyncMock]]:
     """Patch the connector to hand out fresh fake clients that answer packets."""
     clients = [FakeBleakClient() for _ in range(count)]
     link = _Link(dev, clients)

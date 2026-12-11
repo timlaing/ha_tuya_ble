@@ -254,10 +254,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else:
             _LOGGER.debug("%s: Initial device update finished", address)
 
-    entry.async_create_background_task(
-        hass,
-        _async_initial_update(),
-        name=f"{DOMAIN} {address} initial update",
+    coordinator.async_track_status_request(
+        entry.async_create_background_task(
+            hass,
+            _async_initial_update(),
+            name=f"{DOMAIN} {address} initial update",
+        )
     )
 
     @callback
