@@ -8,6 +8,7 @@ awaits the data point write, so a rejected command fails the service call.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import logging
 from secrets import randbelow
 from typing import TYPE_CHECKING
@@ -172,6 +173,17 @@ def _key_reply_accepted(report: TuyaBLEReport) -> bool | None:
     return value[0] == 0
 
 
+def _status_reply(report: TuyaBLEReport) -> bool | None:
+    """Return a DP 61 status reply's outcome, or None if it is not one.
+
+    A malformed report or one for another member carries no status for this
+    command, so the caller keeps waiting instead of treating it as a rejection.
+    """
+    if _key_reply_payload(report) is None:
+        return None
+    return _key_reply_accepted(report)
+
+
 class _KeySetupReply:
     """Consume fresh immutable replies, including repeated DPs in one packet."""
 
@@ -245,6 +257,19 @@ def _log_discarded_reply(report: TuyaBLEReport) -> None:
     )
 
 
+def _register_dp_arrival(
+    device: TuyaBLEDevice, dp_id: int
+) -> tuple[asyncio.Event, Callable[[], None]]:
+    """Track reports for *dp_id*: return the event they set and an unregister."""
+    arrived = asyncio.Event()
+
+    def receive(points: list[TuyaBLEDataPoint]) -> None:
+        if any(point.dp_id == dp_id for point in points):
+            arrived.set()
+
+    return arrived, device.register_callback(receive)
+
+
 async def _drain_abandoned_replies(
     device: TuyaBLEDevice, datapoint: TuyaBLEDataPoint
 ) -> None:
@@ -261,13 +286,7 @@ async def _drain_abandoned_replies(
     if abandoned is None:
         return
     revision = abandoned
-    arrived = asyncio.Event()
-
-    def receive(points: list[TuyaBLEDataPoint]) -> None:
-        if any(point.dp_id == datapoint.dp_id for point in points):
-            arrived.set()
-
-    remove = device.register_callback(receive)
+    arrived, remove = _register_dp_arrival(device, datapoint.dp_id)
     completed = False
     try:
         loop = asyncio.get_running_loop()
@@ -313,13 +332,7 @@ async def _confirm_key_command(
     revision taken before the write is considered. A missing reply is not a
     failure: not every lock answers, and the command may still be accepted.
     """
-    arrived = asyncio.Event()
-
-    def receive(points: list[TuyaBLEDataPoint]) -> None:
-        if any(point.dp_id == datapoint.dp_id for point in points):
-            arrived.set()
-
-    remove = device.register_callback(receive)
+    arrived, remove = _register_dp_arrival(device, datapoint.dp_id)
     try:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _KEY_REPLY_BUDGET
@@ -336,11 +349,7 @@ async def _confirm_key_command(
             )
             if report is not None:
                 revision = report.report_revision
-                if _key_reply_payload(report) is None:
-                    # A malformed DP 61 report is not a status reply: keep
-                    # waiting for a well-formed one within the budget.
-                    continue
-                accepted = _key_reply_accepted(report)
+                accepted = _status_reply(report)
                 if accepted is None:
                     continue
                 if not accepted:
