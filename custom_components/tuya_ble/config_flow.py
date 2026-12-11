@@ -139,11 +139,14 @@ class TuyaBLEConfigFlow(
         self._qr_user_code: str = ""
         self._qr_code: str = ""
         self._qr_login_control = LoginControl()
+        self._qr_task = None
+        self._qr_removed = False
 
     @callback
     def async_remove(self) -> None:
         """Cancel pending verification and release only this flow's device claims."""
         self._flow_removed = True
+        self._cancel_qr_login()
         self._cancel_mobile_login()
         if self._probe_task is not None and not self._probe_task.done():
             self._probe_task.cancel()

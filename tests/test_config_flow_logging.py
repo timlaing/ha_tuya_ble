@@ -27,6 +27,7 @@ from tests.test_config_flow import (
     _SCAN_PATCH,
     FakeDiscovery,
     FakeManager,
+    _finish_qr_scan,
     _verified_classic,
     build_flow,
     build_options_flow,
@@ -86,17 +87,17 @@ async def test_user_step_login_error_is_logged(
     assert "code1" not in caplog.text
 
 
-async def test_scan_reissues_qr_code_on_failure(
+async def test_scan_reports_failure_without_reissuing_qr_code(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A pending-but-unfinished login re-issues the QR code and is traced."""
+    """An explicit rejection is traced without replacing a still-valid token."""
     flow = build_flow(hass, login_success=False)
-    flow._qr_user_code = "user1"
     with caplog.at_level(logging.DEBUG):
-        result = await flow.async_step_scan({})
-    assert result["errors"]["base"] == "login_error"  # type: ignore[index]
-    assert "QR code login not completed, re-issuing QR code" in caplog.text
-    assert "failed (code 2)" in caplog.text
+        await flow.async_step_scan({})
+        result = await _finish_qr_scan(flow)
+    assert result["errors"]["base"] == "login_error"
+    assert "QR login rejected: failed (code 2)" in caplog.text
+    assert not flow._qr_login_control.qr_calls
 
 
 async def test_scan_device_start_is_logged(
