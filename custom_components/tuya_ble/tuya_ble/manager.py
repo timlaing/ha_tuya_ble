@@ -39,6 +39,9 @@ class TuyaBLEDeviceCredentials:
     # The verified login channel. None keeps the original rule: a stored
     # sec_key selects Security V2.
     security_mode: SecurityMode | None = None
+    # The advertised protocol version the profile was verified against.
+    # Runtime needs it to rebuild the same handshake without an advertisement.
+    protocol_version: int | None = None
 
     @property
     def login_sec_key(self) -> str | None:

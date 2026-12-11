@@ -38,6 +38,29 @@ from tests.conftest import FakeAdvertisementData, make_device
 _SCAN_PATCH = (
     "custom_components.tuya_ble.config_flow_scan.bluetooth.async_process_advertisements"
 )
+_CLASSIC_DETECT = (
+    "custom_components.tuya_ble.config_flow.async_detect_classic_credentials"
+)
+
+
+async def _verified_classic(
+    _device: Any,
+    _advertisement: Any,
+    credentials: TuyaBLEDeviceCredentials,
+    *_args: Any,
+    **_kwargs: Any,
+) -> TuyaBLEDeviceCredentials:
+    """Pretend a classic handshake completed, for tests of other flow stages."""
+    return credentials
+
+
+async def _finish_probe(flow: TuyaBLEConfigFlow) -> Any:
+    """Complete the background verification a setup step started."""
+    assert flow._probe_task is not None
+    await flow._probe_task
+    progress = await flow.async_step_probe()
+    assert progress["type"] == FlowResultType.SHOW_PROGRESS_DONE
+    return await flow.async_step_probe_finish()
 
 
 class FakeLogin:
@@ -368,8 +391,11 @@ async def test_bluetooth_flow_sets_up_discovery_directly_after_login(
             return_value=manager,
         ),
         patch.object(flow, "_async_scan_device", return_value=discovery),
+        patch(_CLASSIC_DETECT, side_effect=_verified_classic),
     ):
         result = await flow.async_step_scan({})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        result = await _finish_probe(flow)
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "Irrigation (Irrigation - Main)"
     assert manager.calls == [("0237f144b99142e6", False)]
@@ -469,8 +495,13 @@ async def test_async_step_device_setup(hass: HomeAssistant) -> None:
     d = FakeDiscovery("AA:BB:CC:DD:EE:FF")
     flow._discovered_devices[d.address] = d  # type: ignore[assignment]
     flow._data = {}
-    with patch.object(flow, "_async_scan_device", return_value=d):
+    with (
+        patch.object(flow, "_async_scan_device", return_value=d),
+        patch(_CLASSIC_DETECT, side_effect=_verified_classic),
+    ):
         result = await flow.async_step_device(user_input={CONF_ADDRESS: d.address})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        result = await _finish_probe(flow)
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "Device"
     assert result["data"][CONF_ADVERTISED_UUID] == "1234567890abcdef"
@@ -502,8 +533,13 @@ async def test_async_step_device_classic_product_key(hass: HomeAssistant) -> Non
     )
     flow._discovered_devices[d.address] = d  # type: ignore[assignment]
     flow._data = {}
-    with patch.object(flow, "_async_scan_device", return_value=d):
+    with (
+        patch.object(flow, "_async_scan_device", return_value=d),
+        patch(_CLASSIC_DETECT, side_effect=_verified_classic),
+    ):
         result = await flow.async_step_device(user_input={CONF_ADDRESS: d.address})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        result = await _finish_probe(flow)
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_ADVERTISED_UUID] == "1234567890abcdef"
     assert result["data"][CONF_UUID] == "1234567890abcdef"
@@ -615,8 +651,13 @@ async def test_discovered_device_setup_scans_original_address(
     discovery = FakeDiscovery("AA:BB:CC:DD:EE:FF")
     flow.discovery_info = discovery  # type: ignore[assignment]
     scan = AsyncMock(return_value=discovery)
-    with patch.object(flow, "_async_scan_device", scan):
+    with (
+        patch.object(flow, "_async_scan_device", scan),
+        patch(_CLASSIC_DETECT, side_effect=_verified_classic),
+    ):
         result = await flow.async_step_discovered_device(user_input={})
+        assert result["type"] == FlowResultType.SHOW_PROGRESS
+        result = await _finish_probe(flow)
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "Cloud name"
     scan.assert_awaited_once_with(discovery.address)

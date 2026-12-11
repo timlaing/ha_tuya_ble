@@ -27,6 +27,7 @@ from tests.test_config_flow import (
     _SCAN_PATCH,
     FakeDiscovery,
     FakeManager,
+    _verified_classic,
     build_flow,
     build_options_flow,
     captured_irrigation_discovery,
@@ -292,9 +293,18 @@ async def test_setup_address_entry_created_is_logged(
     discovery = captured_irrigation_discovery()
     with (
         patch.object(flow, "_async_scan_device", return_value=discovery),
+        patch(
+            "custom_components.tuya_ble.config_flow.async_detect_classic_credentials",
+            side_effect=_verified_classic,
+        ),
         caplog.at_level(logging.DEBUG),
     ):
-        await flow._async_setup_address(discovery.address)
+        result = await flow._async_setup_address(discovery.address)
+        assert result[0] is not None
+        assert flow._probe_task is not None
+        await flow._probe_task
+        await flow.async_step_probe()
+        await flow.async_step_probe_finish()
     assert "DC:23:4D:CD:E0:34: config entry created" in caplog.text
     assert "category: ggq, product_id: fdrbxxbg" in caplog.text
     assert "device_name: Irrigation" in caplog.text

@@ -43,6 +43,15 @@ from .security import security_modes
 _LOGGER = logging.getLogger(__name__)
 PROBE_TIMEOUT = 12
 PROBE_CLEANUP_TIMEOUT = 5
+# Bounded classic handshake variants, most likely first: the protocol's own
+# marker, then the Tuya app's marker-0x20 frame with and without its two-byte
+# receive capacity. Each variant uses one connection, so a silent device is
+# never asked to try every profile and its wrong-key counter stays bounded.
+CLASSIC_CONNECTION_PROFILES: tuple[ConnectionProfile | None, ...] = (
+    None,
+    ConnectionProfile.V2_APP,
+    ConnectionProfile.V2_20,
+)
 _ProbeCleanup = tuple[asyncio.Task[None], BleakClientWithServiceCache | None]
 _pending_probe_cleanup: dict[str, _ProbeCleanup] = {}
 
@@ -813,6 +822,64 @@ def _release_probe_future(received: asyncio.Future[None]) -> None:
         received.exception()
     else:
         received.cancel()
+
+
+async def async_detect_classic_credentials(
+    ble_device: BLEDevice,
+    advertisement: AdvertisementData,
+    credentials: TuyaBLEDeviceCredentials,
+    expected_dp_ids: frozenset[int],
+    stages: list[ProbeStage] | None = None,
+) -> TuyaBLEDeviceCredentials | None:
+    """Verify a classic device with a bounded set of handshake variants.
+
+    The advertisement's protocol marker selects the default device-info frame,
+    but some classic firmware only answers the Tuya app's marker-0x20 frame.
+    Each variant gets one fresh connection and the legacy login derivation:
+    a classic A201 record cannot announce the Security V2 channel, so a cloud
+    ``sec_key`` is never used here. A variant is saved only after the same
+    authenticated status read as any other probe. Returns a detached copy of
+    the credentials carrying the verified profile and login, or None.
+    """
+    info = decode_tuya_ble_advertisement(advertisement) or decode_classic_record(
+        advertisement
+    )
+    if info is None or info.protocol_version == 4 or not expected_dp_ids:
+        if stages is not None:
+            stages.append(ProbeStage.INELIGIBLE)
+        return None
+    for profile in CLASSIC_CONNECTION_PROFILES:
+        _LOGGER.debug(
+            "%s: Verifying classic connection profile %s",
+            ble_device.address,
+            profile or "default",
+        )
+        # A detached copy: never mutate the caller's or the SDK's cached record.
+        candidate = copy.copy(credentials)
+        candidate.connection_profile = profile
+        candidate.security_mode = SecurityMode.CLASSIC
+        attempt_stages: list[ProbeStage] = []
+        outcome = await async_probe_authenticated_status(
+            ble_device,
+            advertisement,
+            candidate,
+            credentials.uuid,
+            expected_dp_ids,
+            attempt_stages,
+        )
+        if stages is not None:
+            stages.extend(attempt_stages)
+        if outcome == ProbeOutcome.MATCHED:
+            candidate.protocol_version = info.protocol_version
+            return candidate
+        if outcome == ProbeOutcome.REJECTED or (
+            # Cleanup may replace the outcome, so the recorded stage decides.
+            ProbeStage.PAIR_REJECTED in attempt_stages
+        ):
+            # The device decrypted the request and refused this identity;
+            # another frame variant cannot make the same keys match.
+            return None
+    return None
 
 
 async def async_detect_v4_credentials(

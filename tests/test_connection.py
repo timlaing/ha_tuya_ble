@@ -18,6 +18,8 @@ import pytest
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDevice
 from custom_components.tuya_ble.tuya_ble.const import (
     CHARACTERISTIC_NOTIFY,
+    ConnectionProfile,
+    SecurityMode,
     TuyaBLECode,
 )
 from custom_components.tuya_ble.tuya_ble.exceptions import (
@@ -43,6 +45,7 @@ from tests.protocol_harness import (
     frame_packet0,
     make_raw,
     pack_varint,
+    unpack_varint,
 )
 from tests.protocol_harness import (
     fragment as fragment_frame,
@@ -1542,3 +1545,39 @@ async def test_fingerbot_touch_propagates_dbus_write_error(
     ):
         await dev._send_packets_locked([b"packet"])
     reconnect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("profile", "marker", "payload"),
+    [
+        (None, 0x30, b""),
+        (ConnectionProfile.V2_APP, 0x20, b"\x00\xf3"),
+        (ConnectionProfile.V2_20, 0x20, b""),
+    ],
+)
+async def test_classic_device_info_uses_the_verified_frame(
+    profile: ConnectionProfile | None, marker: int, payload: bytes
+) -> None:
+    """A saved classic profile selects its device-info frame, not v4 defaults."""
+    credentials = make_credentials()
+    credentials.connection_profile = profile
+    credentials.security_mode = SecurityMode.CLASSIC
+    dev = make_device(manager=FakeBLEManager(credentials))
+    dev.initialize_with_credentials(credentials)
+    dev._protocol_version = 3  # classic A201 advertisement
+
+    packets = dev._build_packets(
+        1,
+        TuyaBLECode.FUN_SENDER_DEVICE_INFO,
+        dev._build_device_info_request(),
+    )
+    packet_num, pos = unpack_varint(packets[0], 0)
+    assert packet_num == 0
+    _, pos = unpack_varint(packets[0], pos)
+    assert packets[0][pos] == marker
+    login_key = dev._login_key
+    assert login_key is not None
+    _, _, code, data, flag = decode_frame({4: login_key}, packets)
+    assert code == TuyaBLECode.FUN_SENDER_DEVICE_INFO.value
+    assert data == payload
+    assert flag == 4

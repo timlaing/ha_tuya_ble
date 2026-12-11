@@ -1,6 +1,6 @@
 """Authenticated read probe never operates the motor or persists credentials."""
 
-# pylint: disable=protected-access
+# pylint: disable=protected-access,too-many-lines
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ import pytest
 from custom_components.tuya_ble.tuya_ble import (
     MANUFACTURER_DATA_ID,
     SERVICE_UUID,
+    ConnectionProfile,
+    SecurityMode,
 )
 from custom_components.tuya_ble.tuya_ble.const import TuyaBLECode
 from custom_components.tuya_ble.tuya_ble.exceptions import (
@@ -30,8 +32,11 @@ from custom_components.tuya_ble.tuya_ble.exceptions import (
 )
 import custom_components.tuya_ble.tuya_ble.probe as probe_module
 from custom_components.tuya_ble.tuya_ble.probe import (
+    CLASSIC_CONNECTION_PROFILES,
     ProbeOutcome,
+    ProbeStage,
     _ProbeDevice,
+    async_detect_classic_credentials,
     async_probe_authenticated_status,
 )
 from tests.conftest import (
@@ -923,3 +928,115 @@ async def test_probe_rejects_undecoded_unbound_classic_record() -> None:
         )
     assert result == ProbeOutcome.INCONCLUSIVE
     connect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "expected_profiles", "verified"),
+    [
+        (
+            [ProbeOutcome.INCONCLUSIVE, ProbeOutcome.MATCHED],
+            [None, ConnectionProfile.V2_APP],
+            True,
+        ),
+        (
+            [ProbeOutcome.INCONCLUSIVE] * 3,
+            list(CLASSIC_CONNECTION_PROFILES),
+            False,
+        ),
+        ([ProbeOutcome.REJECTED], [None], False),
+    ],
+)
+async def test_classic_detection_tries_bounded_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+    outcomes: list[ProbeOutcome],
+    expected_profiles: list[ConnectionProfile | None],
+    verified: bool,
+) -> None:
+    """The app frame follows the default, attempts are bounded, refusal stops."""
+    ble, adv = _input()
+    credentials = make_credentials(local_key="super-secret-local-key")
+    seen: list[ConnectionProfile | None] = []
+
+    async def fake_probe(
+        _ble: BLEDevice,
+        _adv: AdvertisementData,
+        candidate: Any,
+        _uuid: str,
+        _expected: frozenset[int],
+        _stages: list[Any] | None = None,
+    ) -> ProbeOutcome:
+        seen.append(candidate.connection_profile)
+        return outcomes[len(seen) - 1]
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    result = await async_detect_classic_credentials(
+        ble, adv, credentials, frozenset({1})
+    )
+    assert seen == expected_profiles
+    assert (result is not None) is verified
+    if result is not None:
+        assert result.connection_profile is ConnectionProfile.V2_APP
+        assert result.security_mode is SecurityMode.CLASSIC
+        # Runtime must rebuild the classic handshake without an advertisement.
+        assert result.protocol_version == 3
+    # The caller's record is never mutated with a guessed profile.
+    assert credentials.connection_profile is None
+    assert credentials.security_mode is None
+    assert credentials.protocol_version is None
+
+
+async def test_classic_detection_stops_after_recorded_pair_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recorded PAIR refusal ends detection even when cleanup changes the outcome."""
+    ble, adv = _input()
+    seen: list[ConnectionProfile | None] = []
+
+    async def fake_probe(
+        _ble: BLEDevice,
+        _adv: AdvertisementData,
+        candidate: Any,
+        _uuid: str,
+        _expected: frozenset[int],
+        stages: list[Any] | None = None,
+    ) -> ProbeOutcome:
+        seen.append(candidate.connection_profile)
+        assert stages is not None
+        stages.append(ProbeStage.PAIR_REJECTED)
+        # Cleanup failures replace a conclusive refusal with a retryable one.
+        return ProbeOutcome.RETRYABLE
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    result = await async_detect_classic_credentials(
+        ble, adv, make_credentials(), frozenset({1})
+    )
+    assert result is None
+    assert seen == [None]
+
+
+async def test_classic_detection_never_logs_secrets(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Attempt logging names only the profile, never keys or frame payloads."""
+    ble, adv = _input()
+    credentials = make_credentials(
+        local_key="super-secret-local-key",
+        device_id="private-device-id",
+    )
+    credentials.sec_key = "private-sec-key"
+    credentials.ble_unlock_check = "private-unlock-check"
+
+    async def fake_probe(*_args: Any, **_kwargs: Any) -> ProbeOutcome:
+        return ProbeOutcome.INCONCLUSIVE
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    with caplog.at_level(logging.DEBUG):
+        await async_detect_classic_credentials(ble, adv, credentials, frozenset({1}))
+    assert "Verifying classic connection profile" in caplog.text
+    for secret in (
+        credentials.local_key,
+        credentials.device_id,
+        credentials.sec_key,
+        credentials.ble_unlock_check,
+    ):
+        assert secret not in caplog.text

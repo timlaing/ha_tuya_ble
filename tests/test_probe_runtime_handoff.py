@@ -307,7 +307,8 @@ class SingleLinkFirmware:
     ) -> BleakClientWithServiceCache:
         """Assert that cleanup has released every previous physical connection."""
         assert all(not client.physical_connected for client in self.clients)
-        runtime_start = 0 if self.exact_match else 1
+        # Setup always verifies one probe connection before runtime connects.
+        runtime_start = 1
         failure = self.failure if len(self.clients) == runtime_start else "none"
         cleanup_failure = "none"
         if failure.startswith(("cleanup_", "cancel_cleanup")):
@@ -449,7 +450,8 @@ async def _verified_setup(
     assert result["data"][CONF_UUID] == "1234567890abcdef"
     assert result["data"][CONF_CLOUD_UUID] == credentials.uuid
     if firmware.exact_match:
-        assert not firmware.clients
+        assert len(firmware.clients) == 1
+        assert not firmware.clients[0].is_connected
     else:
         assert firmware.clients[0].frames == [
             (
@@ -724,7 +726,8 @@ async def test_matching_uuid_cloud_metadata_does_not_prove_live_connection(
         handoff.setup.entry.data[CONF_UUID] == handoff.setup.entry.data[CONF_CLOUD_UUID]
     )
     assert handoff.setup.entry.data[CONF_FUNCTIONS][0]["dp_id"] == 3
-    assert not handoff.firmware.clients
+    assert len(handoff.firmware.clients) == 1
+    assert not handoff.firmware.clients[0].is_connected
     assert handoff.runtime.device.protocol_version == ""
     assert not handoff.runtime.device.datapoints.values()
     assert not handoff.entity.available
@@ -734,8 +737,8 @@ async def test_matching_uuid_cloud_metadata_does_not_prove_live_connection(
     assert handoff.entity.available
     assert handoff.runtime.device.protocol_version == "3.0"
     assert handoff.runtime.device.datapoints[3].value == 42
-    assert len(handoff.firmware.clients) == 1
-    assert all(version == 3 for version, _ in handoff.firmware.clients[0].frames)
+    assert len(handoff.firmware.clients) == 2
+    assert all(version == 3 for version, _ in handoff.firmware.clients[1].frames)
 
 
 @pytest.mark.parametrize("failure", ["protocol_negotiation"])
