@@ -46,7 +46,8 @@ async def test_qr_submit_shows_progress_without_waiting_for_login_result(
         assert result["step_id"] == "scan"
         assert result["progress_action"] == "wait_qr_scan"
         assert result["progress_task"] is flow._qr_task
-        assert flow._qr_task is not None and not flow._qr_task.done()
+        assert flow._qr_task is not None
+        assert not flow._qr_task.done()
         gate.set()
         await flow._qr_task
     assert (await flow.async_step_scan())["type"] == FlowResultType.SHOW_PROGRESS_DONE
