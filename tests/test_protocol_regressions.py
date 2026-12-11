@@ -84,6 +84,47 @@ async def test_set_multiple_values_reverts_local_state_on_failure(
     assert second.value is True
 
 
+async def test_set_multiple_values_sends_with_an_explicit_type(
+    h: ProtocolHarness,
+) -> None:
+    """A write type override encodes the value without changing the report type."""
+    h.device._protocol_version = 3
+    dp = h.device.get_or_create_datapoint(1, TuyaBLEDataPointType.DT_BOOL, False)
+    sent: list[tuple[list[int], bytes]] = []
+
+    async def send(ids: list[int]) -> None:
+        sent.append((ids, dp.get_value()))
+
+    with patch.object(h.device, "send_datapoints", side_effect=send):
+        await h.device.set_multiple_values(
+            {1: b"\x01\x02"}, dp_types={1: TuyaBLEDataPointType.DT_RAW}
+        )
+
+    assert sent == [([1], b"\x01\x02")]
+    # The override is only for that write; the reported type is unchanged.
+    assert dp.dp_type is TuyaBLEDataPointType.DT_BOOL
+    assert dp.send_type is TuyaBLEDataPointType.DT_BOOL
+
+
+async def test_set_multiple_values_rolls_back_an_explicit_type(
+    h: ProtocolHarness,
+) -> None:
+    """A failed typed write restores the value under its own cached type."""
+    h.device._protocol_version = 3
+    dp = h.device.get_or_create_datapoint(1, TuyaBLEDataPointType.DT_BOOL, True)
+
+    with (
+        patch.object(h.device, "send_datapoints", side_effect=OSError("transport")),
+        pytest.raises(OSError),
+    ):
+        await h.device.set_multiple_values(
+            {1: b"\x01\x02"}, dp_types={1: TuyaBLEDataPointType.DT_RAW}
+        )
+
+    assert dp.value is True
+    assert dp.dp_type is TuyaBLEDataPointType.DT_BOOL
+
+
 async def test_set_multiple_values_rejects_old_protocol(
     h: ProtocolHarness,
 ) -> None:

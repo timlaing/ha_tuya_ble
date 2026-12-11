@@ -46,6 +46,7 @@ MEMBER3_CHECK = base64.b64encode(
     b"\x00\x03\xff\xff87654321\x01\x01\x02\x03\x04\x00\x00"
 ).decode()
 NOW = datetime.fromtimestamp(0x6AD8EB64, tz=UTC)
+COMMAND_MODULE = "custom_components.tuya_ble.device_descriptors.handlers.lock.command"
 
 FIXTURES = {
     # Lever lock: passage mode holds it open, DP 6 opens it momentarily.
@@ -238,7 +239,7 @@ def _command(member: bytes, code: bytes) -> bytes:
 
 def _key_set(code: bytes, timestamp: int) -> bytes:
     return (
-        b"\x00\x00\x07"
+        b"\x01\x00\x07"
         + (timestamp - 300).to_bytes(4, "big")
         + (timestamp + 300).to_bytes(4, "big")
         + b"\x00\x01"
@@ -615,33 +616,67 @@ async def test_stored_check_rejects_bad_check(
 async def test_passwordless_key_commands_and_unknown_state(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """One-time key installation and command are sent atomically on DP 60/61."""
+    """Confirmed key setup precedes each command without inventing lock state."""
     freezer.move_to(NOW)
     entity, device = _lock(hass, "testkey")
     assert get_product_info_by_ids("jtmspro", "testkey").sensitive_dp_ids == {60, 61}
     assert entity.supported_features == LockEntityFeature.OPEN
     assert entity.is_locked is None
 
-    with patch(
-        "custom_components.tuya_ble.device_descriptors.handlers.lock.command.randbelow",
-        return_value=12345678,
+    async def send(ids: list[int]) -> None:
+        device.sent.append(ids)
+        if ids == [60]:
+            point = device.datapoints.update_from_device(
+                60, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07"
+            )
+        elif ids == [61]:
+            point = device.datapoints.update_from_device(
+                61, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07"
+            )
+        else:
+            return
+        device._fire_callbacks([point])
+
+    setups: list[bytes] = []
+    commands: list[bytes] = []
+
+    async def capture_send(ids: list[int]) -> None:
+        if ids == [60]:
+            setups.append(_value(device, 60))
+        elif ids == [61]:
+            commands.append(_value(device, 61))
+        await send(ids)
+
+    with (
+        patch(
+            "custom_components.tuya_ble.device_descriptors.handlers.lock.command."
+            "randbelow",
+            return_value=12345678,
+        ),
+        patch(f"{COMMAND_MODULE}._KEY_REPLY_QUIET_PERIOD", 0.01),
+        patch.object(device, "send_datapoints", side_effect=capture_send),
     ):
         await entity.async_lock()
-    assert device.sent == [[60, 61]]
-    assert _value(device, 60) == _key_set(b"12345678", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(0, b"12345678")
+    assert device.sent == [[60], [61]]
+    assert setups[-1] == _key_set(b"12345678", 0x6AD8EB64)
+    assert commands[-1] == _key_command(0, b"12345678")
     add_dp(device, 61, TuyaBLEDataPointType.DT_RAW, b"reported-command")
     assert entity.is_locked is None
 
-    with patch(
-        "custom_components.tuya_ble.device_descriptors.handlers.lock.command.randbelow",
-        return_value=87654321,
+    with (
+        patch(
+            "custom_components.tuya_ble.device_descriptors.handlers.lock.command."
+            "randbelow",
+            return_value=87654321,
+        ),
+        patch(f"{COMMAND_MODULE}._KEY_REPLY_QUIET_PERIOD", 0.01),
+        patch.object(device, "send_datapoints", side_effect=capture_send),
     ):
         await entity.async_unlock()
         await entity.async_open()
-    assert device.sent == [[60, 61], [60, 61], [60, 61]]
-    assert _value(device, 60) == _key_set(b"87654321", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(1, b"87654321")
+    assert device.sent == [[60], [61], [60], [61], [60], [61]]
+    assert setups[-1] == _key_set(b"87654321", 0x6AD8EB64)
+    assert commands[-1] == _key_command(1, b"87654321")
     assert entity.is_locked is None
 
 

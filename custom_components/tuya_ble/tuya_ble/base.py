@@ -669,6 +669,16 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             await self._connect_with_retries()
         self._log_connection_status()
 
+    @property
+    def connection_generation(self) -> int:
+        """Return how many BLE sessions have been established for this device.
+
+        A replaced connection bumps it, so a command can tell whether the
+        session that accepted its setup is still the one sending the
+        follow-up write, even when no disconnect callback was delivered.
+        """
+        return self._connection_generation
+
     def _is_ready(self) -> bool:
         """Return True if the device is connected and paired."""
         return bool(self._client and self._client.is_connected and self._is_paired)

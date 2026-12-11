@@ -880,6 +880,12 @@
     },
     "ble_unlock_check_invalid": {
       "message": "The stored Bluetooth unlock check for this lock is not valid. Choose Refresh the lock unlock check in the integration options. Log in again with the QR code first if requested."
+    },
+    "lock_key_rejected": {
+      "message": "The lock rejected the temporary key, so it was not operated. Try again, and check the lock's battery if it keeps failing."
+    },
+    "lock_key_command_interrupted": {
+      "message": "The cabinet key was set up, but the connection dropped before the lock command was sent. The lock was not operated; try again."
     }
   },
   "issues": {
