@@ -37,6 +37,7 @@ from tests.test_config_flow import (
     FakeManager as FlowFakeManager,
 )
 from tests.test_config_flow import (
+    _finish_qr_scan,
     build_flow,
     build_options_flow,
 )
@@ -510,6 +511,11 @@ async def test_qr_login_checks_configured_devices(hass: HomeAssistant) -> None:
         ),
     ):
         result = await flow.async_step_scan({})
+        assert result["type"] in (
+            FlowResultType.SHOW_PROGRESS,
+            FlowResultType.SHOW_PROGRESS_DONE,
+        )
+        result = await _finish_qr_scan(flow)
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "no_unconfigured_devices"
     check.assert_awaited_once_with(hass, manager)
@@ -522,7 +528,12 @@ async def test_options_qr_login_checks_configured_devices(hass: HomeAssistant) -
         "custom_components.tuya_ble.config_flow_options.async_check_drift_after_login",
         new=AsyncMock(),
     ) as check:
-        await flow.async_step_scan({})
+        result = await flow.async_step_scan({})
+        assert result["type"] in (
+            FlowResultType.SHOW_PROGRESS,
+            FlowResultType.SHOW_PROGRESS_DONE,
+        )
+        await _finish_qr_scan(flow)
     check.assert_awaited_once()
     assert check.await_args is not None
     assert check.await_args.args[1][CONF_TOKEN_INFO]["uid"] == "uid"
