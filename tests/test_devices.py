@@ -193,12 +193,14 @@ def test_get_device_info() -> None:
     dev._hardware_version = "h1"
     info = get_device_info(dev)
     assert info is not None
-    assert dev.address in {k for _, k in info["connections"]}
-    assert (DEVICES_DOMAIN, dev.address) in info["identifiers"]
-    assert info["name"] == "Device"
-    assert info["model"] == "Product"
-    assert info["hw_version"] == "h1"
-    assert info["sw_version"] == "1.0 (protocol 2.0)"
+    connections = cast(set[tuple[str, str]], info.connections)
+    identifiers = cast(set[tuple[str, str]], info.identifiers)
+    assert dev.address in {k for _, k in connections}
+    assert (DEVICES_DOMAIN, dev.address) in identifiers
+    assert info.name == "Device"
+    assert info.model == "Product"
+    assert info.hw_version == "h1"
+    assert info.sw_version == "1.0 (protocol 2.0)"
 
 
 def test_get_device_info_no_product() -> None:
@@ -206,11 +208,11 @@ def test_get_device_info_no_product() -> None:
     dev = make_device()
     info = get_device_info(dev)
     assert info is not None
-    assert info["manufacturer"] == "tuya"
-    assert info["name"] == "TestDevice"
-    assert info["model"] is None
-    assert info["hw_version"] is None
-    assert info["sw_version"] is None
+    assert info.manufacturer == "tuya"
+    assert info.name == "TestDevice"
+    assert info.model is None
+    assert info.hw_version is None
+    assert info.sw_version is None
 
 
 def test_get_device_info_descriptor_manufacturer() -> None:
@@ -228,8 +230,8 @@ def test_get_device_info_descriptor_manufacturer() -> None:
     )
     info = get_device_info(dev)
     assert info is not None
-    assert info["manufacturer"] == "Yohgee"
-    assert info["name"] == "Dual water timer"
+    assert info.manufacturer == "Yohgee"
+    assert info.name == "Dual water timer"
 
 
 def test_get_device_info_falls_back_to_the_product_manufacturer() -> None:
@@ -251,7 +253,7 @@ def test_get_device_info_falls_back_to_the_product_manufacturer() -> None:
     ):
         info = get_device_info(dev)
     assert info is not None
-    assert info["manufacturer"] == "Diivoo"
+    assert info.manufacturer == "Diivoo"
 
 
 def test_get_device_info_unbranded_product_falls_back_to_tuya() -> None:
@@ -269,8 +271,8 @@ def test_get_device_info_unbranded_product_falls_back_to_tuya() -> None:
     )
     info = get_device_info(dev)
     assert info is not None
-    assert info["manufacturer"] == "tuya"
-    assert info["name"] == "Irrigation computer"
+    assert info.manufacturer == "tuya"
+    assert info.name == "Irrigation computer"
 
 
 def test_get_device_info_descriptor_model() -> None:
@@ -292,7 +294,7 @@ def test_get_device_info_descriptor_model() -> None:
     ):
         info = get_device_info(dev)
     assert info is not None
-    assert info["model"] == "Descriptor Model"
+    assert info.model == "Descriptor Model"
 
 
 def test_get_device_info_descriptor_name() -> None:
@@ -310,7 +312,7 @@ def test_get_device_info_descriptor_name() -> None:
     )
     info = get_device_info(dev)
     assert info is not None
-    assert info["name"] == "Thermostatic Radiator Valve"
+    assert info.name == "Thermostatic Radiator Valve"
 
 
 def _make_coord(hass: HomeAssistant) -> tuple[TuyaBLECoordinator, TuyaBLEDevice]:
