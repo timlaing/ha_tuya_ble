@@ -96,7 +96,7 @@ repos:
           - tuya-mobile==1.2.0
           - aiousbwatcher
           - dbus-fast
-          - homeassistant==2026.11.3
+          - homeassistant==2026.12.1
           - mypy
           - prek
           - pycryptodome
@@ -125,7 +125,7 @@ repos:
           - tuya-mobile==1.2.0
           - aiousbwatcher
           - dbus-fast
-          - homeassistant==2026.11.3
+          - homeassistant==2026.12.1
           - mypy
           - prek
           - pycryptodome
@@ -156,7 +156,7 @@ repos:
           - tuya-mobile==1.2.0
           - aiousbwatcher
           - dbus-fast
-          - homeassistant==2026.11.3
+          - homeassistant==2026.12.1
           - mypy
           - prek
           - pycryptodome
