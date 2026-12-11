@@ -74,6 +74,8 @@ Additional products:
 
 ## Smart Locks (category_id `jtmspro`)
 
+- **Tuya 291Y Smart Lock** (`jc9nsr2y`): battery, DP46 lock and timestamped DP71 unlock buttons, DP47 motor-state binary sensor, automatic locking and delay, language and volume. Original descriptor hardware-tested on v2.11.0; revised descriptor observed at startup, but command and enum writes have not been independently repeated. DP47 can be absent at startup/reconnect; cached state is not proof of physical bolt position. No native lock entity or alarm/fingerprint event mappings.
+
 - Raycube K7 Pro+ (product_id `xicdxood`).
 - LA-01 Smart lock (product_id `oyqux5vv`).
 - A1 PRO MAX (product_id `rlyxv7pe`).
