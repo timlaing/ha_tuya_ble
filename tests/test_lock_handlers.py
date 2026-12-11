@@ -46,6 +46,7 @@ MEMBER3_CHECK = base64.b64encode(
     b"\x00\x03\xff\xff87654321\x01\x01\x02\x03\x04\x00\x00"
 ).decode()
 NOW = datetime.fromtimestamp(0x6AD8EB64, tz=UTC)
+COMMAND_MODULE = "custom_components.tuya_ble.device_descriptors.handlers.lock.command"
 
 FIXTURES = {
     # Lever lock: passage mode holds it open, DP 6 opens it momentarily.
@@ -628,13 +629,22 @@ async def test_passwordless_key_commands_and_unknown_state(
             point = device.datapoints.update_from_device(
                 60, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07"
             )
-            device._fire_callbacks([point])
+        elif ids == [61]:
+            point = device.datapoints.update_from_device(
+                61, 1.0, 0, TuyaBLEDataPointType.DT_RAW, b"\x00\x00\x07"
+            )
+        else:
+            return
+        device._fire_callbacks([point])
 
     setups: list[bytes] = []
+    commands: list[bytes] = []
 
     async def capture_send(ids: list[int]) -> None:
         if ids == [60]:
             setups.append(_value(device, 60))
+        elif ids == [61]:
+            commands.append(_value(device, 61))
         await send(ids)
 
     with (
@@ -643,12 +653,13 @@ async def test_passwordless_key_commands_and_unknown_state(
             "randbelow",
             return_value=12345678,
         ),
+        patch(f"{COMMAND_MODULE}._KEY_REPLY_QUIET_PERIOD", 0.01),
         patch.object(device, "send_datapoints", side_effect=capture_send),
     ):
         await entity.async_lock()
     assert device.sent == [[60], [61]]
     assert setups[-1] == _key_set(b"12345678", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(0, b"12345678")
+    assert commands[-1] == _key_command(0, b"12345678")
     add_dp(device, 61, TuyaBLEDataPointType.DT_RAW, b"reported-command")
     assert entity.is_locked is None
 
@@ -658,13 +669,14 @@ async def test_passwordless_key_commands_and_unknown_state(
             "randbelow",
             return_value=87654321,
         ),
+        patch(f"{COMMAND_MODULE}._KEY_REPLY_QUIET_PERIOD", 0.01),
         patch.object(device, "send_datapoints", side_effect=capture_send),
     ):
         await entity.async_unlock()
         await entity.async_open()
     assert device.sent == [[60], [61], [60], [61], [60], [61]]
     assert setups[-1] == _key_set(b"87654321", 0x6AD8EB64)
-    assert _value(device, 61) == _key_command(1, b"87654321")
+    assert commands[-1] == _key_command(1, b"87654321")
     assert entity.is_locked is None
 
 

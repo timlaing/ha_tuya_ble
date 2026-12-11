@@ -8,6 +8,7 @@ awaits the data point write, so a rejected command fails the service call.
 from __future__ import annotations
 
 import asyncio
+import logging
 from secrets import randbelow
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from ....entity import TuyaBLEEntity, TuyaBLEProductInfo
     from ....lock import TuyaBLELock
     from ....tuya_ble import TuyaBLEDataPoint, TuyaBLEDevice, TuyaBLEReport
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def _write(
@@ -104,9 +107,17 @@ _KEY_VALIDITY_WINDOW = 300
 _KEY_CODE_LIMIT = 100_000_000
 _KEY_SETUP_TIMEOUT = 10
 _KEY_SETUP_FAILED = "Cabinet key setup failed; command was not sent."
+# Bound every best-effort reply wait: stop after this long without a report,
+# and never spend more than the total budget.
+_KEY_REPLY_QUIET_PERIOD = 1.0
+_KEY_REPLY_BUDGET = 3.0
 _KEYED_COMMAND_LOCKS: WeakKeyDictionary[TuyaBLEDevice, asyncio.Lock] = (
     WeakKeyDictionary()
 )
+# A DP 60 reply carries no code or sequence, so one left over from an abandoned
+# setup can confirm the next one. Remember the report revision a failed
+# confirmation gave up at, so the next sequence can drain anything newer first.
+_ABANDONED_SETUP_REVISIONS: WeakKeyDictionary[TuyaBLEDevice, int] = WeakKeyDictionary()
 
 
 def _key_code() -> str:
@@ -137,7 +148,7 @@ def _key_command(locked: bool, code: str) -> bytes:
     )
 
 
-def _key_setup_result(report: TuyaBLEReport) -> bool | None:
+def _key_reply_accepted(report: TuyaBLEReport) -> bool | None:
     """Classify an exact wire reply without exposing or normalizing its bytes."""
     value = report.reported_value
     if report.dp_type != TuyaBLEDataPointType.DT_RAW or not isinstance(value, bytes):
@@ -165,10 +176,21 @@ class _KeySetupReply:
         self.revision = datapoint.report_revision
         self.active = True
 
-    def ensure_connected(self) -> None:
-        """Reject a sequence interrupted by a disconnect, even after acceptance."""
-        if self.connection_lost:
-            raise HomeAssistantError(_KEY_SETUP_FAILED)
+    def ensure_connected(self, *, key_set: bool = False) -> None:
+        """Reject a sequence interrupted by a disconnect.
+
+        Before DP 60 is accepted the setup itself failed. After it was
+        confirmed, the key is installed and only the command was not sent, so
+        that case gets its own message instead of blaming the setup.
+        """
+        if not self.connection_lost:
+            return
+        if key_set:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="lock_key_command_interrupted",
+            )
+        raise HomeAssistantError(_KEY_SETUP_FAILED)
 
     def receive(self, points: list[TuyaBLEDataPoint]) -> None:
         """Ignore unrelated points and consume each report snapshot only once."""
@@ -185,7 +207,7 @@ class _KeySetupReply:
             if report.report_revision <= self.revision:
                 continue
             self.revision = report.report_revision
-            accepted = _key_setup_result(report)
+            accepted = _key_reply_accepted(report)
             if accepted is not None:
                 self.result.set_result(accepted)
 
@@ -196,21 +218,141 @@ class _KeySetupReply:
             self.result.set_result(False)
 
 
+def _log_discarded_reply(report: TuyaBLEReport) -> None:
+    """Log a discarded DP 60 reply's metadata, never its payload."""
+    value = report.reported_value
+    if not isinstance(value, bytes) or len(value) < 3:
+        length = len(value) if isinstance(value, bytes) else 0
+        _LOGGER.debug("Discarding queued key reply: malformed, %s bytes", length)
+        return
+    _LOGGER.debug(
+        "Discarding queued key reply: result %s, member %s, %s bytes",
+        value[0],
+        int.from_bytes(value[1:3], "big"),
+        len(value),
+    )
+
+
+async def _drain_abandoned_replies(
+    device: TuyaBLEDevice, datapoint: TuyaBLEDataPoint
+) -> None:
+    """Discard DP 60 replies queued by an abandoned key setup.
+
+    A late reply is indistinguishable from a fresh one by its content, so it
+    is consumed here, before the next sequence snapshots the baseline. Waits at
+    most one quiet period per report within an overall budget. Best effort: a
+    failure is logged and never stops the new sequence.
+    """
+    abandoned = _ABANDONED_SETUP_REVISIONS.pop(device, None)
+    if abandoned is None:
+        return
+    revision = abandoned
+    arrived = asyncio.Event()
+
+    def receive(points: list[TuyaBLEDataPoint]) -> None:
+        if any(point.dp_id == datapoint.dp_id for point in points):
+            arrived.set()
+
+    remove = device.register_callback(receive)
+    try:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _KEY_REPLY_BUDGET
+        while (remaining := deadline - loop.time()) > 0:
+            # Clear before scanning: a report appends to the log before its
+            # callback sets the event, so nothing can hide between the two.
+            arrived.clear()
+            pending = [
+                report
+                for report in datapoint.reports
+                if report.report_revision > revision
+            ]
+            if pending:
+                for report in pending:
+                    revision = report.report_revision
+                    _log_discarded_reply(report)
+                continue
+            try:
+                async with asyncio.timeout(min(_KEY_REPLY_QUIET_PERIOD, remaining)):
+                    await arrived.wait()
+            except TimeoutError:
+                break
+    except Exception:  # pylint: disable=broad-except
+        _LOGGER.debug("Draining queued key replies failed", exc_info=True)
+    finally:
+        remove()
+
+
+async def _confirm_key_command(
+    device: TuyaBLEDevice,
+    datapoint: TuyaBLEDataPoint,
+    after_revision: int,
+) -> None:
+    """Reject a fresh DP 61 reply whose status is non-zero.
+
+    The reply carries no code or sequence, so only a report newer than the
+    revision taken before the write is considered. A missing reply is not a
+    failure: not every lock answers, and the command may still be accepted.
+    """
+    arrived = asyncio.Event()
+
+    def receive(points: list[TuyaBLEDataPoint]) -> None:
+        if any(point.dp_id == datapoint.dp_id for point in points):
+            arrived.set()
+
+    remove = device.register_callback(receive)
+    try:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _KEY_REPLY_BUDGET
+        revision = after_revision
+        while (remaining := deadline - loop.time()) > 0:
+            arrived.clear()
+            report = next(
+                (
+                    report
+                    for report in datapoint.reports
+                    if report.report_revision > revision
+                ),
+                None,
+            )
+            if report is not None:
+                revision = report.report_revision
+                accepted = _key_reply_accepted(report)
+                if accepted is None:
+                    continue
+                if not accepted:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="lock_key_rejected",
+                    )
+                return
+            try:
+                async with asyncio.timeout(min(_KEY_REPLY_QUIET_PERIOD, remaining)):
+                    await arrived.wait()
+            except TimeoutError:
+                return
+    finally:
+        remove()
+
+
 async def _send_keyed_pair(
     device: TuyaBLEDevice,
     datapoint: TuyaBLEDataPoint,
     payload: bytes,
     command: dict[int, bytes | bool | int | str],
 ) -> None:
-    """Confirm setup and monitor disconnects through both queued writes."""
+    """Confirm setup, check the command reply and monitor disconnects."""
+    await _drain_abandoned_replies(device, datapoint)
     reply = _KeySetupReply(datapoint)
+    command_point = device.datapoints.get_or_create(
+        next(iter(command)), TuyaBLEDataPointType.DT_RAW, b""
+    )
 
     def setup_values() -> dict[int, bytes | bool | int | str]:
         reply.begin(datapoint)
         return {datapoint.dp_id: payload}
 
     def command_values() -> dict[int, bytes | bool | int | str]:
-        reply.ensure_connected()
+        reply.ensure_connected(key_set=True)
         return command
 
     remove_report = device.register_callback(reply.receive)
@@ -220,12 +362,17 @@ async def _send_keyed_pair(
         try:
             accepted = await asyncio.wait_for(reply.result, _KEY_SETUP_TIMEOUT)
         except TimeoutError:
+            _ABANDONED_SETUP_REVISIONS[device] = reply.revision
             raise HomeAssistantError(
                 "Cabinet key setup was not confirmed; command was not sent."
             ) from None
         if not accepted:
+            if reply.connection_lost:
+                _ABANDONED_SETUP_REVISIONS[device] = reply.revision
             raise HomeAssistantError(_KEY_SETUP_FAILED)
+        command_revision = command_point.report_revision
         await device.set_multiple_values(command_values)
+        await _confirm_key_command(device, command_point, command_revision)
     finally:
         remove_report()
         remove_disconnect()

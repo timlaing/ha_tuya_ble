@@ -30,6 +30,13 @@ REJECTED = b"\x01\x00\x07"
 COMMAND_MODULE = "custom_components.tuya_ble.device_descriptors.handlers.lock.command"
 
 
+@pytest.fixture(autouse=True)
+def _fast_reply_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the bounded reply waits short so tests stay fast."""
+    monkeypatch.setattr(f"{COMMAND_MODULE}._KEY_REPLY_QUIET_PERIOD", 0.01)
+    monkeypatch.setattr(f"{COMMAND_MODULE}._KEY_REPLY_BUDGET", 0.05)
+
+
 def _entity(hass: HomeAssistant, device: TuyaBLEDevice) -> TuyaBLELock:
     """Use the shipping cabinet descriptor and real coordinator/entity."""
     device.initialize_with_credentials(
@@ -74,6 +81,15 @@ def _record(device: TuyaBLEDevice, ids: list[int]) -> dict[int, bytes]:
         assert point is not None
         result[dp_id] = point.get_value()
     return result
+
+
+async def _wait_for_sends(device: EntityDevice, count: int) -> None:
+    """Wait for the transport to record *count* outgoing writes."""
+    for _ in range(200):
+        if len(device.sent) >= count:
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError(f"expected {count} sends, got {device.sent}")
 
 
 @pytest.mark.parametrize("action", ["async_unlock", "async_open", "async_lock"])
@@ -311,7 +327,7 @@ async def test_failed_setup_cleans_up_and_allows_a_fresh_retry(
     _report(device, SUCCESS)
     device.sent.clear()
     retry = asyncio.create_task(entity.async_unlock())
-    await asyncio.sleep(0)
+    await _wait_for_sends(device, 1)  # the bounded drain of the stale reply ends
     assert device.sent == [[60]]
     assert not retry.done()
     _report(device, SUCCESS)
@@ -399,9 +415,10 @@ async def test_disconnect_after_key_reply_prevents_command(
 
     with (
         patch.object(device, "send_datapoints", side_effect=send),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as error,
     ):
         await entity.async_unlock()
+    assert error.value.translation_key == "lock_key_command_interrupted"
     assert writes == [[60]]
 
 
@@ -496,3 +513,107 @@ async def test_disconnect_while_second_write_is_queued_prevents_command(
         with pytest.raises(HomeAssistantError):
             await unlock
     assert writes == [[60], [33]]
+
+
+async def test_abandoned_setup_reply_is_drained_before_the_next_key(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A late DP60 acceptance cannot confirm the next sequence."""
+    entity, device = cabinet
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch(f"{COMMAND_MODULE}._KEY_SETUP_TIMEOUT", 0.01),
+        pytest.raises(HomeAssistantError),
+    ):
+        await entity.async_unlock()
+    # The abandoned attempt's reply arrives only after it gave up.
+    _report(device, SUCCESS)
+    device.sent.clear()
+    retry = asyncio.create_task(entity.async_unlock())
+    await _wait_for_sends(device, 1)
+    assert device.sent == [[60]]
+    assert not retry.done()
+    _report(device, SUCCESS)
+    await retry
+    assert device.sent == [[60], [61]]
+    assert "Discarding queued key reply: result 0, member 7, 3 bytes" in caplog.text
+    assert SUCCESS.hex() not in caplog.text
+    assert repr(SUCCESS) not in caplog.text
+
+
+async def test_drain_failure_does_not_block_the_next_key(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The drain is best effort: its own error must not stop the retry."""
+    entity, device = cabinet
+    with (
+        patch(f"{COMMAND_MODULE}._KEY_SETUP_TIMEOUT", 0.01),
+        pytest.raises(HomeAssistantError),
+    ):
+        await entity.async_unlock()
+    _report(device, SUCCESS)
+    device.sent.clear()
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch(
+            f"{COMMAND_MODULE}._log_discarded_reply",
+            side_effect=RuntimeError("drain"),
+        ),
+    ):
+        retry = asyncio.create_task(entity.async_unlock())
+        await _wait_for_sends(device, 1)
+        assert device.sent == [[60]]
+        _report(device, SUCCESS)
+        await retry
+    assert device.sent == [[60], [61]]
+    assert "Draining queued key replies failed" in caplog.text
+
+
+async def test_invalid_command_reply_rejects_the_unlock(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A non-zero DP61 status fails the call instead of reporting success."""
+    entity, device = cabinet
+    invalid = b"\x02\x00\x07"
+    writes: list[list[int]] = []
+
+    async def send(ids: list[int]) -> None:
+        writes.append(ids)
+        if ids == [60]:
+            _report(device, SUCCESS)
+        elif ids == [61]:
+            _report(device, invalid, dp_id=61)
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch.object(device, "send_datapoints", side_effect=send),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await entity.async_unlock()
+    assert error.value.translation_key == "lock_key_rejected"
+    assert writes == [[60], [61]]
+    assert invalid.hex() not in caplog.text
+    assert repr(invalid) not in caplog.text
+
+
+async def test_stale_command_reply_does_not_reject_the_new_command(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """Only a DP61 reply newer than the command write is inspected."""
+    entity, device = cabinet
+    _report(device, b"\x02\x00\x07", dp_id=61)
+    writes: list[list[int]] = []
+
+    async def send(ids: list[int]) -> None:
+        writes.append(ids)
+        if ids == [60]:
+            _report(device, SUCCESS)
+        elif ids == [61]:
+            _report(device, SUCCESS, dp_id=61)
+
+    with patch.object(device, "send_datapoints", side_effect=send):
+        await entity.async_unlock()
+    assert writes == [[60], [61]]
