@@ -1,0 +1,61 @@
+category: jtmspro
+product_id: jc9nsr2y
+device_name: Tuya 291Y Smart Lock
+model_name: 291Y
+sensitive_dp_ids: [71]
+entities:
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+  binary_sensor:
+    - dp_id: 47
+      name: Lock State
+      device_class: lock
+      force_add: true
+  switch:
+    - dp_id: 33
+      name: Automatic Locking
+      icon: mdi:lock-clock
+      force_add: true
+  number:
+    - dp_id: 36
+      name: Automatic Locking Delay
+      device_class: duration
+      unit: s
+      min_value: 5
+      max_value: 1800
+      step: 1
+      mode: box
+      icon: mdi:timer-lock
+      force_add: true
+  button:
+    - dp_id: 46
+      name: Lock Now
+      icon: mdi:lock
+      press_value: true
+      force_add: true
+    - dp_id: 71
+      name: Unlock Now
+      icon: mdi:lock-open-variant-outline
+      force_add: true
+      handlers:
+        write: lock.command.press_timestamped_unlock
+  select:
+    - dp_id: 28
+      name: Lock Language
+      icon: mdi:translate
+      options: ["Chinese (Simplified)", "English", "Spanish"]
+      enum_values: [0, 1, 2]
+      dp_type: 4
+      force_add: true
+    - dp_id: 31
+      name: Lock Volume
+      icon: mdi:volume-high
+      options: ["Mute", "Low", "Normal", "High"]
+      enum_values: [0, 1, 2, 3]
+      dp_type: 4
+      force_add: true
