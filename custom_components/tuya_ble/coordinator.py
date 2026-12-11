@@ -164,6 +164,15 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._linked or (self._reached and self._present)
 
     @property
+    def device_reached(self) -> bool:
+        """Return whether the device has been reached since setup.
+
+        Before the first connection a restored value is the only state there
+        is; afterwards ``connected`` is authoritative about presence.
+        """
+        return self._reached
+
+    @property
     def poll_interval(self) -> int:
         """Return the on-demand status poll interval in seconds, 0 when off."""
         return self._poll_interval

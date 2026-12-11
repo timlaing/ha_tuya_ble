@@ -102,6 +102,7 @@ class TuyaBLESensorMapping:
     # data points, including when the value is unchanged.
     repeat_reports: bool = False
     repeat_report_dp_ids: frozenset[int] = field(default_factory=frozenset)
+    repeat_report_priority: tuple[int, ...] = ()
 
 
 @dataclass
@@ -143,16 +144,20 @@ def _sensor_description(desc: EntityDescriptor) -> SensorEntityDescription:
 def _build_sensor_mapping(
     desc: EntityDescriptor,
     repeat_report_dp_ids: frozenset[int] | None = None,
+    repeat_report_priority: tuple[int, ...] | None = None,
 ) -> TuyaBLESensorMapping:
     """Construct a sensor mapping from a registry descriptor.
 
-    ``repeat_report_dp_ids`` is every opted-in data point of the product. A
-    lone descriptor stands in for that set with its own id.
+    ``repeat_report_dp_ids`` is every opted-in data point of the product, and
+    ``repeat_report_priority`` those ids in descriptor order. A lone descriptor
+    stands in for that set with its own id.
     """
     if repeat_report_dp_ids is None:
         repeat_report_dp_ids = (
             frozenset({desc.dp_id}) if desc.repeat_reports else frozenset()
         )
+    if repeat_report_priority is None:
+        repeat_report_priority = tuple(sorted(repeat_report_dp_ids))
     return TuyaBLESensorMapping(
         dp_id=desc.dp_id,
         description=_sensor_description(desc),
@@ -169,6 +174,7 @@ def _build_sensor_mapping(
         handler_options=dict(desc.extra),
         repeat_reports=desc.repeat_reports,
         repeat_report_dp_ids=repeat_report_dp_ids,
+        repeat_report_priority=repeat_report_priority,
     )
 
 
@@ -187,8 +193,12 @@ def _build_mapping() -> dict[str, TuyaBLECategorySensorMapping]:
         repeat_report_dp_ids = frozenset(
             desc.dp_id for desc in descriptors if desc.repeat_reports
         )
+        repeat_report_priority = tuple(
+            desc.dp_id for desc in descriptors if desc.repeat_reports
+        )
         category_mapping.products[device_entities.product_id] = [
-            _build_sensor_mapping(desc, repeat_report_dp_ids) for desc in descriptors
+            _build_sensor_mapping(desc, repeat_report_dp_ids, repeat_report_priority)
+            for desc in descriptors
         ]
     return result
 
@@ -259,6 +269,19 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         """Return the data point id whose presence supersedes a restored value."""
         return self._mapping.dp_id
 
+    def _async_restore_allowed(self) -> bool:
+        """Return whether the stored value still fills a gap.
+
+        A repeat-report sensor only accepts a value from a qualifying live
+        packet, so a status dump that arrived before the entity was added must
+        not stop the last known user id from being restored. Rejected mixed or
+        unrelated packets leave that restored value in place until a live
+        unlock replaces it.
+        """
+        if self._mapping.repeat_reports:
+            return self._attr_native_value is None
+        return super()._async_restore_allowed()
+
     @property
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit the device last reported it is measuring in.
@@ -313,12 +336,22 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
     def available(self) -> bool:
         """True when coordinator is connected and the availability predicate passes.
 
-        A repeat-report sensor stays available while the link is down. Going
-        unavailable and back would change the state from the last user id to
-        ``unavailable`` and then to that id again, which an unlock automation
-        cannot tell from a real unlock.
+        A repeat-report sensor keeps its last user id while the link is down,
+        so a dropped link does not look like an unlock (``unavailable`` is a
+        state change too). It does not outlive the coordinator's presence for
+        good: once the device has been reached in this run, a device that is
+        gone makes the sensor unavailable like any other. Before the first
+        connection, a value restored from the previous run stays visible while
+        the device may still be asleep.
         """
         if self._mapping.repeat_reports:
+            if not super().available:
+                return (
+                    self._attr_native_value is not None
+                    and not self._coordinator.device_reached
+                )
+            if self._mapping.is_available is not None:
+                return self._mapping.is_available(self, self._product)
             return True
         result = super().available
         if result and self._mapping.is_available is not None:
@@ -353,23 +386,56 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         if not self._repeat_report_should_force():
             return
         datapoint = self.device.datapoints[self._mapping.dp_id]
-        if datapoint is None or self._report_is_stale(datapoint):
+        if datapoint is None:
+            return
+        if self._report_is_stale(datapoint):
+            _LOGGER.debug(
+                "%s: Ignored %s report from %s, it is %.0f seconds old",
+                self.device.address,
+                self.entity_description.key,
+                time.ctime(datapoint.timestamp),
+                time.time() - datapoint.timestamp,
+            )
             return
         self._update_from_datapoint(datapoint)
         self._attr_force_update = True
 
     def _repeat_report_should_force(self) -> bool:
-        """Return whether this batch is only opted-in data points.
+        """Return whether this batch makes this sensor the unlock that happened.
 
         The data point has to be in the batch, and every data point in the
         batch has to be opted in. An empty batch is not a repeat, and neither
         is a status dump that also carries volume, lock settings or anything
         else.
+
+        A live unlock can carry several unlock methods, with the lock repeating
+        cached user ids next to the method that was actually used, so only one
+        sensor may publish: prefer a data point the device changed (a first
+        report counts as changed), then the first unlock method in descriptor
+        order. When the same user unlocks again nothing changes, and the
+        descriptor order still picks one method instead of firing them all.
         """
-        dp_ids = {update.dp_id for update in self._coordinator.last_updates}
-        return self._mapping.dp_id in dp_ids and dp_ids.issubset(
+        updates = self._coordinator.last_updates
+        dp_ids = {update.dp_id for update in updates}
+        if self._mapping.dp_id not in dp_ids or not dp_ids.issubset(
             self._mapping.repeat_report_dp_ids
+        ):
+            return False
+        changed = {
+            update.dp_id
+            for update in updates
+            if update.changed_by_device or update.report_revision == 1
+        }
+        candidates = changed or dp_ids
+        primary = next(
+            (
+                dp_id
+                for dp_id in self._mapping.repeat_report_priority
+                if dp_id in candidates
+            ),
+            min(candidates),
         )
+        return self._mapping.dp_id == primary
 
     @staticmethod
     def _report_is_stale(datapoint: TuyaBLEDataPoint) -> bool:

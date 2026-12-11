@@ -478,8 +478,10 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
             raise TuyaBLEDataLengthError()
         dp_seq_num = int.from_bytes(data[:2], "big")
         flags = data[2]
-        _ts, dp_pos = self._parse_timestamp(data, 3)
-        self._parse_datapoints_v3(time.time(), flags, data, dp_pos)
+        # The signed event time is the time the unlock happened, so a replayed
+        # packet is recognisable. Arrival time would make every replay fresh.
+        ts, dp_pos = self._parse_timestamp(data, 3)
+        self._parse_datapoints_v3(ts, flags, data, dp_pos)
         response = pack(">HBB", dp_seq_num, flags, 0)
         self._track_send_response_task(
             asyncio.create_task(
