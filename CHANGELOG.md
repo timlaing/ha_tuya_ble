@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-11
+
 ### Added
 
 - **Luminea Home Control ZX-7662 (`wsdcg` / `2u2pufry`)**: temperature (DP 1, tenths of a degree), humidity (DP 2), battery (DP 4) and a disabled-by-default °C/°F select (DP 9), from the device's cloud schema in Home Assistant diagnostics and verified with live readings on two devices. Same layout as `zqeaw7pi`.
