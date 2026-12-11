@@ -153,7 +153,7 @@ async def test_device_info_uses_descriptor_manufacturer(hass: HomeAssistant) -> 
     device, _coordinator, _product = _context(hass, "slj", "mqqna0px")
     info = get_device_info(device)
     assert info is not None
-    assert info["manufacturer"] == "RESTMO"
+    assert info.manufacturer == "RESTMO"
 
 
 def test_e1poaiwa_stays_unregistered() -> None:
