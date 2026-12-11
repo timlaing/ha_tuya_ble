@@ -70,6 +70,9 @@ class TuyaBLEDataPoint:
         self._revision = 0
         self._report_revision = 0
         self._reported_value: bytes | bool | int | str | None = None
+        # Wire type for a pending local write that must not use the cached
+        # report type; cleared when that write finishes or rolls back.
+        self._write_type: TuyaBLEDataPointType | None = None
         self._reports: deque[TuyaBLEReport] = deque(maxlen=_REPORT_LOG_LIMIT)
         self.update_from_device(timestamp, flags, dp_type, value, raw_value)
         if not reported:
@@ -134,7 +137,7 @@ class TuyaBLEDataPoint:
     def get_value(self) -> bytes:
         """Return the serialized value as bytes."""
         result = b""
-        match self._type:
+        match self.send_type:
             case TuyaBLEDataPointType.DT_RAW | TuyaBLEDataPointType.DT_BITMAP:
                 if not isinstance(self._value, bytes):
                     raise TuyaBLEDataFormatError()
@@ -180,6 +183,19 @@ class TuyaBLEDataPoint:
     @property
     def dp_type(self) -> TuyaBLEDataPointType:
         """Return the data point type."""
+        return self._type
+
+    @property
+    def send_type(self) -> TuyaBLEDataPointType:
+        """Return the type the pending outgoing value is encoded with.
+
+        A write can need a different wire type than the cached report type
+        (a RAW command after a bool report, for example). The override lives
+        only for that write, so ``dp_type`` still reports what the device
+        last sent.
+        """
+        if self._write_type is not None:
+            return self._write_type
         return self._type
 
     @property
@@ -244,9 +260,20 @@ class TuyaBLEDataPoint:
         """
         return tuple(self._reports)
 
-    def set_value_no_notify(self, value: TuyaBLEDataPointValue) -> None:
-        """Set the value without sending an update to the device."""
-        match self._type:
+    def set_value_no_notify(
+        self,
+        value: TuyaBLEDataPointValue,
+        dp_type: TuyaBLEDataPointType | None = None,
+    ) -> None:
+        """Set the value without sending an update to the device.
+
+        *dp_type* overrides the cached type for this pending write only: the
+        value is validated and serialized as that type, while ``dp_type``
+        keeps reporting what the device last sent. The override is cleared by
+        the next set, including the rollback that restores this value.
+        """
+        send_type = self._type if dp_type is None else dp_type
+        match send_type:
             case TuyaBLEDataPointType.DT_RAW | TuyaBLEDataPointType.DT_BITMAP:
                 if not isinstance(value, bytes | bytearray | memoryview):
                     raise TuyaBLEDataFormatError()
@@ -270,6 +297,7 @@ class TuyaBLEDataPoint:
                 self._set_enum_value(value)
             case TuyaBLEDataPointType.DT_STRING:
                 self._value = str(value)
+        self._write_type = dp_type
         self._changed_by_device = False
         self._revision += 1
         _LOGGER.debug(
@@ -333,6 +361,18 @@ class TuyaBLEDataPoint:
                 )
         else:
             raise TuyaBLEEnumValueError()
+
+    def clear_write_type(self) -> None:
+        """Drop the pending outgoing type once its write finished."""
+        self._write_type = None
+
+
+# A local write: the value, optionally with the wire type to encode it as
+# when that differs from the cached report type.
+TuyaBLEDataPointUpdate = (
+    tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue]
+    | tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue, TuyaBLEDataPointType]
+)
 
 
 class TuyaBLEDataPoints:
@@ -427,10 +467,15 @@ class TuyaBLEDataPoints:
     @asynccontextmanager
     async def apply_with_rollback(
         self,
-        updates: Iterable[tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue]]
-        | Callable[[], Iterable[tuple[TuyaBLEDataPoint, TuyaBLEDataPointValue]]],
+        updates: Iterable[TuyaBLEDataPointUpdate]
+        | Callable[[], Iterable[TuyaBLEDataPointUpdate]],
     ) -> AsyncIterator[None]:
         """Apply `updates` locally and undo them if the block fails.
+
+        An update may carry an explicit wire type for the value it applies
+        (``(datapoint, value, dp_type)``). That type is used only for this
+        pending write, so the cached report type stays intact and a rollback
+        can restore the previous value under its own type.
 
         Local values are applied optimistically, before the device has accepted
         them, so a failed block would otherwise leave Home Assistant reporting
@@ -468,9 +513,14 @@ class TuyaBLEDataPoints:
                 updates = updates()
             applied: list[tuple[TuyaBLEDataPoint, bytes | bool | int | str, int]] = []
             try:
-                for dp, value in updates:
+                for update in updates:
+                    if len(update) == 3:
+                        dp, value, dp_type = update
+                    else:
+                        dp, value = update
+                        dp_type = None
                     previous = dp.value
-                    dp.set_value_no_notify(value)
+                    dp.set_value_no_notify(value, dp_type)
                     applied.append((dp, previous, dp.revision))
                 yield
             except BLE_CONNECTION_EXCEPTIONS + (
@@ -500,3 +550,8 @@ class TuyaBLEDataPoints:
                         kept,
                     )
                 raise
+            finally:
+                # A write type only applies to its own pending write, whether
+                # it succeeded, rolled back or failed unexpectedly.
+                for dp, _previous, _revision in applied:
+                    dp.clear_write_type()

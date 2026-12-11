@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from functools import partial
 import logging
 import secrets
@@ -28,8 +28,13 @@ from .const import (
     V4_VALUE_WIDTHS,
     ConnectionProfile,
     TuyaBLECode,
+    TuyaBLEDataPointType,
 )
-from .datapoints import TuyaBLEDataPoint, TuyaBLEDataPoints
+from .datapoints import (
+    TuyaBLEDataPoint,
+    TuyaBLEDataPoints,
+    TuyaBLEDataPointUpdate,
+)
 from .exceptions import (
     BLEAK_EXCEPTIONS,
     TuyaBLEDataFormatError,
@@ -176,6 +181,7 @@ class TuyaBLEProtocolSendMixin:
         self,
         dp_updates: dict[int, bytes | bool | int | str]
         | Callable[[], dict[int, bytes | bool | int | str]],
+        dp_types: Mapping[int, TuyaBLEDataPointType] | None = None,
     ) -> None:
         """Set multiple datapoint values in a single atomic BLE payload.
 
@@ -185,6 +191,10 @@ class TuyaBLEProtocolSendMixin:
         in the update fails, so an entity never keeps reporting a value the
         device did not accept. The whole apply → send → rollback sequence runs
         under the per-device write lock, so writes never overlap.
+
+        *dp_types* overrides the wire type of individual datapoints for this
+        write only (e.g. a RAW command after a bool report). The cached report
+        type is not changed, and a failed send still rolls the value back.
 
         If *dp_updates* is a callable, it is invoked inside the rollback lock
         and must return the update dict. This allows the caller to build the
@@ -196,10 +206,10 @@ class TuyaBLEProtocolSendMixin:
 
         resolved: dict[int, bytes | bool | int | str] = {}
 
-        def _build_updates() -> list[tuple[TuyaBLEDataPoint, bytes | bool | int | str]]:
+        def _build_updates() -> list[TuyaBLEDataPointUpdate]:
             nonlocal resolved
             resolved = dp_updates() if callable(dp_updates) else dp_updates
-            return self._build_updates_list(resolved)
+            return self._build_updates_list(resolved, dp_types)
 
         async with self._datapoints.apply_with_rollback(_build_updates):
             # Select the datapoint ids for sending (only those that exist)
@@ -218,9 +228,10 @@ class TuyaBLEProtocolSendMixin:
     def _build_updates_list(
         self,
         dp_updates: dict[int, bytes | bool | int | str],
-    ) -> list[tuple[TuyaBLEDataPoint, bytes | bool | int | str]]:
-        """Build the list of (datapoint, value) tuples for the rollback context."""
-        updates: list[tuple[TuyaBLEDataPoint, bytes | bool | int | str]] = []
+        dp_types: Mapping[int, TuyaBLEDataPointType] | None = None,
+    ) -> list[TuyaBLEDataPointUpdate]:
+        """Build the list of (datapoint, value[, type]) tuples for the rollback."""
+        updates: list[TuyaBLEDataPointUpdate] = []
         for dp_id, value in dp_updates.items():
             dp = self._datapoints[dp_id]
             if dp is None:
@@ -230,7 +241,11 @@ class TuyaBLEProtocolSendMixin:
                     dp_id,
                 )
                 continue
-            updates.append((dp, value))
+            dp_type = dp_types.get(dp_id) if dp_types else None
+            if dp_type is None:
+                updates.append((dp, value))
+            else:
+                updates.append((dp, value, dp_type))
         return updates
 
     async def _send_datapoints_v3(self, datapoint_ids: list[int]) -> None:
@@ -251,12 +266,12 @@ class TuyaBLEProtocolSendMixin:
                 "%s: Sending datapoint update, id: %s, type: %s: value: %s",
                 self.address,
                 dp.dp_id,
-                dp.dp_type.name,
+                dp.send_type.name,
                 self._datapoints.loggable(dp.dp_id, dp.value),
             )
             if not 0 <= dp.dp_id <= MAX_BYTE or len(value) > MAX_BYTE:
                 raise TuyaBLEOutgoingDataLengthError(dp_id)
-            data += pack(">BBB", dp.dp_id, int(dp.dp_type.value), len(value))
+            data += pack(">BBB", dp.dp_id, int(dp.send_type.value), len(value))
             data += value
 
         await self._send_packet(TuyaBLECode.FUN_SENDER_DPS, bytes(data))
@@ -652,10 +667,10 @@ class TuyaBLEProtocolSendMixin:
                 raise TuyaBLEOutgoingDataLengthError(dp_id, protocol=4, kind="id")
             if len(data) + 4 + len(value) > 65535:
                 raise TuyaBLEOutgoingDataLengthError(dp_id, protocol=4, kind="payload")
-            widths = V4_VALUE_WIDTHS.get(dp.dp_type)
+            widths = V4_VALUE_WIDTHS.get(dp.send_type)
             if widths is not None and len(value) not in widths:
                 raise TuyaBLEDataFormatError()
-            data += pack(">BBH", dp.dp_id, dp.dp_type.value, len(value))
+            data += pack(">BBH", dp.dp_id, dp.send_type.value, len(value))
             data += value
         await self._send_packet(TuyaBLECode.FUN_SENDER_DPS_V4, bytes(data))
 

@@ -187,27 +187,39 @@ def _status_reply(report: TuyaBLEReport) -> bool | None:
 class _KeySetupReply:
     """Consume fresh immutable replies, including repeated DPs in one packet."""
 
-    def __init__(self, datapoint: TuyaBLEDataPoint) -> None:
+    def __init__(self, device: TuyaBLEDevice, datapoint: TuyaBLEDataPoint) -> None:
+        self._device = device
         self.dp_id = datapoint.dp_id
         self.revision = datapoint.report_revision
         self.result: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.connection_lost = False
+        self.session: int | None = None
         self.active = False
 
     def begin(self, datapoint: TuyaBLEDataPoint) -> None:
         """Baseline only after the setup acquires the shared datapoint write lock."""
         self.ensure_connected()
+        self.session = self._device.connection_generation
         self.revision = datapoint.report_revision
         self.active = True
 
     def ensure_connected(self, *, key_set: bool = False) -> None:
-        """Reject a sequence interrupted by a disconnect.
+        """Reject a sequence interrupted by a disconnect or a new BLE session.
 
         Before DP 60 is accepted the setup itself failed. After it was
         confirmed, the key is installed and only the command was not sent, so
         that case gets its own message instead of blaming the setup.
+
+        The session check covers a reconnect that happens before the
+        disconnect callback: the callback of a replaced client returns early
+        and never sets ``connection_lost``, but the session counter still
+        changes.
         """
-        if not self.connection_lost:
+        session_changed = (
+            self.session is not None
+            and self._device.connection_generation != self.session
+        )
+        if not self.connection_lost and not session_changed:
             return
         if key_set:
             raise HomeAssistantError(
@@ -245,15 +257,16 @@ class _KeySetupReply:
 def _log_discarded_reply(report: TuyaBLEReport) -> None:
     """Log a discarded DP 60 reply's metadata, never its payload."""
     value = report.reported_value
-    if not isinstance(value, bytes) or len(value) < 3:
+    payload = _key_reply_payload(report)
+    if payload is None:
         length = len(value) if isinstance(value, bytes) else 0
         _LOGGER.debug("Discarding queued key reply: malformed, %s bytes", length)
         return
     _LOGGER.debug(
         "Discarding queued key reply: result %s, member %s, %s bytes",
-        value[0],
-        int.from_bytes(value[1:3], "big"),
-        len(value),
+        payload[0],
+        int.from_bytes(payload[1:3], "big"),
+        len(payload),
     )
 
 
@@ -375,7 +388,7 @@ async def _send_keyed_pair(
 ) -> None:
     """Confirm setup, check the command reply and monitor disconnects."""
     await _drain_abandoned_replies(device, datapoint)
-    reply = _KeySetupReply(datapoint)
+    reply = _KeySetupReply(device, datapoint)
     command_point = device.datapoints.get_or_create(
         next(iter(command)), TuyaBLEDataPointType.DT_RAW, b""
     )
@@ -389,10 +402,6 @@ async def _send_keyed_pair(
     def command_values() -> dict[int, bytes | bool | int | str]:
         nonlocal command_revision
         reply.ensure_connected(key_set=True)
-        # A DP 61 report may have replaced the cached type during setup; the
-        # command itself is always RAW.
-        # pylint: disable-next=protected-access
-        command_point._type = TuyaBLEDataPointType.DT_RAW
         command_revision = command_point.report_revision
         return command
 
@@ -400,7 +409,12 @@ async def _send_keyed_pair(
     remove_disconnect = device.register_disconnected_callback(reply.disconnected)
     setup_confirmed = False
     try:
-        await device.set_multiple_values(setup_values)
+        # The key DPs are always written as RAW, whatever type their last
+        # (possibly malformed) report cached. The override leaves that cache
+        # intact so a failed write rolls the value back under its own type.
+        await device.set_multiple_values(
+            setup_values, dp_types={datapoint.dp_id: TuyaBLEDataPointType.DT_RAW}
+        )
         try:
             accepted = await asyncio.wait_for(reply.result, _KEY_SETUP_TIMEOUT)
         except TimeoutError:
@@ -409,10 +423,13 @@ async def _send_keyed_pair(
             ) from None
         setup_confirmed = True
         if not accepted:
-            if reply.connection_lost:
-                _ABANDONED_SETUP_REVISIONS[device] = reply.revision
+            # Any unaccepted setup may still be answered later; the next
+            # sequence drains that reply before taking its own baseline.
+            _ABANDONED_SETUP_REVISIONS[device] = reply.revision
             raise HomeAssistantError(_KEY_SETUP_FAILED)
-        await device.set_multiple_values(command_values)
+        await device.set_multiple_values(
+            command_values, dp_types={command_point.dp_id: TuyaBLEDataPointType.DT_RAW}
+        )
         await _confirm_key_command(device, command_point, command_revision)
     finally:
         remove_report()

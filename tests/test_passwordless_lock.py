@@ -542,6 +542,77 @@ async def test_abandoned_setup_reply_is_drained_before_the_next_key(
     assert repr(SUCCESS) not in caplog.text
 
 
+async def test_rejected_setup_reply_is_drained_before_the_next_key(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A rejected setup can still be answered late; the retry drains it."""
+    entity, device = cabinet
+    attempts = 0
+
+    async def send(ids: list[int]) -> None:
+        nonlocal attempts
+        if ids == [60]:
+            attempts += 1
+            if attempts == 1:
+                _report(device, REJECTED)
+
+    with (
+        patch.object(device, "send_datapoints", side_effect=send),
+        pytest.raises(HomeAssistantError),
+    ):
+        await entity.async_unlock()
+    device.sent.clear()
+    retry = asyncio.create_task(entity.async_unlock())
+    await asyncio.sleep(0)  # the retry is draining the abandoned revision
+    _report(device, SUCCESS)  # the rejected setup's late acceptance
+    await _wait_for_sends(device, 1)
+    await asyncio.sleep(0.02)  # the late acceptance must not release DP61
+    assert device.sent == [[60]]
+    assert not retry.done()
+    _report(device, SUCCESS)
+    await retry
+    assert device.sent == [[60], [61]]
+
+
+@pytest.mark.parametrize(
+    ("value", "dp_type"),
+    [
+        (b"\xde\xad\xbe\xef", RAW),
+        (b"\x01\x00\x07", TuyaBLEDataPointType.DT_BITMAP),
+        (True, TuyaBLEDataPointType.DT_BOOL),
+    ],
+)
+async def test_malformed_abandoned_reply_is_drained_without_confirming(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+    caplog: pytest.LogCaptureFixture,
+    value: bytes | bool,
+    dp_type: TuyaBLEDataPointType,
+) -> None:
+    """A malformed queued DP60 reply is discarded and cannot confirm the next key."""
+    entity, device = cabinet
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch(f"{COMMAND_MODULE}._KEY_SETUP_TIMEOUT", 0.01),
+        pytest.raises(HomeAssistantError),
+    ):
+        await entity.async_unlock()
+    _report(device, value, dp_type)
+    device.sent.clear()
+    retry = asyncio.create_task(entity.async_unlock())
+    await _wait_for_sends(device, 1)
+    assert device.sent == [[60]]
+    assert not retry.done()
+    _report(device, SUCCESS)
+    await retry
+    assert device.sent == [[60], [61]]
+    length = len(value) if isinstance(value, bytes) else 0
+    assert f"Discarding queued key reply: malformed, {length} bytes" in caplog.text
+    assert "Discarding queued key reply: result" not in caplog.text
+    if isinstance(value, bytes) and value:
+        assert value.hex() not in caplog.text
+        assert repr(value) not in caplog.text
+
+
 async def test_drain_failure_does_not_block_the_next_key(
     cabinet: tuple[TuyaBLELock, EntityDevice],
     caplog: pytest.LogCaptureFixture,
@@ -619,10 +690,16 @@ async def test_stale_command_reply_does_not_reject_the_new_command(
     assert writes == [[60], [61]]
 
 
+@pytest.mark.parametrize(
+    ("follow_up", "rejected"),
+    [(SUCCESS, False), (REJECTED, True)],
+)
 async def test_malformed_command_reply_does_not_reject_the_unlock(
     cabinet: tuple[TuyaBLELock, EntityDevice],
+    follow_up: bytes,
+    rejected: bool,
 ) -> None:
-    """A malformed DP61 report is skipped; a later success still confirms."""
+    """A malformed DP61 report is skipped; the next valid reply is read."""
     entity, device = cabinet
     writes: list[list[int]] = []
 
@@ -632,10 +709,15 @@ async def test_malformed_command_reply_does_not_reject_the_unlock(
             _report(device, SUCCESS)
         elif ids == [61]:
             _report(device, b"\x00\x00", dp_id=61)
-            _report(device, SUCCESS, dp_id=61)
+            _report(device, follow_up, dp_id=61)
 
     with patch.object(device, "send_datapoints", side_effect=send):
-        await entity.async_unlock()
+        if rejected:
+            with pytest.raises(HomeAssistantError) as error:
+                await entity.async_unlock()
+            assert error.value.translation_key == "lock_key_rejected"
+        else:
+            await entity.async_unlock()
     assert writes == [[60], [61]]
 
 
@@ -683,6 +765,7 @@ async def test_command_is_sent_as_raw_after_a_bitmap_report(
     """A DP61 report's type cannot change the type of the outgoing command."""
     entity, device = cabinet
     sent_types: list[TuyaBLEDataPointType] = []
+    cached_types: list[TuyaBLEDataPointType] = []
 
     async def send(ids: list[int]) -> None:
         if ids == [60]:
@@ -691,12 +774,92 @@ async def test_command_is_sent_as_raw_after_a_bitmap_report(
         elif ids == [61]:
             point = device.datapoints[61]
             assert point is not None
-            sent_types.append(point.dp_type)
+            sent_types.append(point.send_type)
+            cached_types.append(point.dp_type)
             _report(device, SUCCESS, dp_id=61)
 
     with patch.object(device, "send_datapoints", side_effect=send):
         await entity.async_unlock()
     assert sent_types == [RAW]
+    # The report type stays what the device sent; only the wire type changes.
+    assert cached_types == [TuyaBLEDataPointType.DT_BITMAP]
+
+
+async def test_failed_command_send_restores_a_bool_report(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A failed DP61 write restores the reported value, not a format error."""
+    entity, device = cabinet
+
+    async def send(ids: list[int]) -> None:
+        if ids == [60]:
+            _report(device, SUCCESS)
+            _report(device, True, TuyaBLEDataPointType.DT_BOOL, dp_id=61)
+        elif ids == [61]:
+            raise OSError("transport")
+
+    with (
+        patch.object(device, "send_datapoints", side_effect=send),
+        pytest.raises(OSError),
+    ):
+        await entity.async_unlock()
+    point = device.datapoints[61]
+    assert point is not None
+    assert point.value is True
+    assert point.dp_type is TuyaBLEDataPointType.DT_BOOL
+
+
+async def test_setup_retry_is_sent_as_raw_after_a_bool_report(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A wrong-type DP60 report cannot block the retry, which still sends RAW."""
+    entity, device = cabinet
+    sent_types: list[TuyaBLEDataPointType] = []
+    attempts = 0
+
+    async def send(ids: list[int]) -> None:
+        nonlocal attempts
+        if ids != [60]:
+            return
+        attempts += 1
+        point = device.datapoints[60]
+        assert point is not None
+        sent_types.append(point.send_type)
+        if attempts == 1:
+            _report(device, True, TuyaBLEDataPointType.DT_BOOL)
+        else:
+            _report(device, SUCCESS)
+
+    with patch.object(device, "send_datapoints", side_effect=send):
+        with pytest.raises(HomeAssistantError):
+            await entity.async_unlock()
+        point = device.datapoints[60]
+        assert point is not None
+        assert point.dp_type is TuyaBLEDataPointType.DT_BOOL
+        await entity.async_unlock()
+    assert sent_types == [RAW, RAW]
+
+
+async def test_reconnect_without_disconnect_callback_prevents_command(
+    cabinet: tuple[TuyaBLELock, EntityDevice],
+) -> None:
+    """A replaced session aborts the pair even if no disconnect callback fired."""
+    entity, device = cabinet
+    writes: list[list[int]] = []
+
+    async def send(ids: list[int]) -> None:
+        writes.append(ids)
+        if ids == [60]:
+            _report(device, SUCCESS)
+            device._connection_generation += 1
+
+    with (
+        patch.object(device, "send_datapoints", side_effect=send),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await entity.async_unlock()
+    assert error.value.translation_key == "lock_key_command_interrupted"
+    assert writes == [[60]]
 
 
 async def test_cancelled_setup_reply_is_drained_before_the_next_key(
