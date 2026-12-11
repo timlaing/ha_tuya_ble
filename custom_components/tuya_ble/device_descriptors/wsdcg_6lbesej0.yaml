@@ -1,4 +1,4 @@
-# Experimental. DP IDs from ha-tuya-ble/ha_tuya_ble#186 (based on
+# DP IDs from ha-tuya-ble/ha_tuya_ble#186 (based on
 # Sathen/ha_tuya_ble#1). No cloud schema has been captured; calibration and
 # temperature-unit DPs were deliberately left out by the source.
 # The legacy keys keep entity unique IDs from that fork.

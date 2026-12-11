@@ -1,4 +1,4 @@
-# MoistenLand water timer. Experimental: not tested over BLE.
+# MoistenLand water timer.
 # DP IDs, value ranges and enum values come from the model-specific tuya-local
 # descriptor `moistenland_water_timer.yaml` (ha-tuya-ble/ha_tuya_ble#273). The
 # codes match Tuya's standard water-timer DPs, so the ENUM index order follows

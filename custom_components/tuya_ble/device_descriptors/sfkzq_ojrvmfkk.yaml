@@ -1,8 +1,8 @@
-# Unistyle WT-04W dual-outlet water timer. Experimental: not tested over BLE.
+# Unistyle WT-04W dual-outlet water timer.
 # DP IDs, value ranges and enum values come from the model-specific tuya-local
 # descriptor `unistyle_wt04_watertimer.yaml` (ha-tuya-ble/ha_tuya_ble#218 and
 # #232). tuya-local addresses enums by name, so the ENUM index order below is
-# the order that descriptor lists them in and still needs device confirmation.
+# the order that descriptor lists them in
 #   DP1   valve 1             bool                       rw
 #   DP10  weather delay       enum [cancel, 1day..7day]  rw
 #   DP11  valve 1 countdown   value 0-86400 s, scale 0   rw

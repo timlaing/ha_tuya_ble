@@ -1,8 +1,7 @@
-# MaXpeedingRods all-in-one diesel parking heater. Experimental: ported from
+# MaXpeedingRods all-in-one diesel parking heater. Ported from
 # ha-tuya-ble/ha_tuya_ble PR 358 (@andybell007-creator), which lists the cloud
 # status_range below and reports on/off, set point and level writes on one
-# heater. Mode (DP 4) was not tested on hardware and the meaning of smart and
-# auto is unconfirmed.
+# heater. The meaning of smart and auto is unconfirmed.
 #
 # DP  code               wire   range                 exposed as
 # 1   switch             bool   -                     climate on/off

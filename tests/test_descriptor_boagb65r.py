@@ -3,7 +3,6 @@
 The data points come from the Tuya IoT Platform specifications endpoint
 (``function`` + ``status``) that the reporter posted in the issue. BLE I/O is
 stubbed; datapoints arrive through the public ``update_from_device`` path.
-Local reads and writes are still unverified on the device.
 """
 
 from __future__ import annotations

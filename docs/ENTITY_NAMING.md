@@ -36,7 +36,6 @@ mapping keys, unique IDs, readable labels, registry name overrides, reloads,
 unavailability and number-service validation; JSON checks reject duplicate keys
 and preserve all exception messages in one `exceptions` object.
 
-No physical device validation has been performed for this label-only change.
 On an existing installation:
 
 1. Record a Fingerbot Touch entity ID and give a setting a custom name.

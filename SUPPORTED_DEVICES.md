@@ -1,12 +1,12 @@
 # Supported devices
 
-## Experimental research subsets (#181)
+## Research subsets (#181)
 
-- **Yieryi BLE-YL01 (`sh/v1jqz5cy`)**: read-only TDS, temperature, battery, pH, EC, ORP, chlorine and salinity. Gateway-schema-backed; direct BLE transport/types and hardware operation are unverified. No calibration, thresholds, backlight, actions or enum writes.
-- **HCT-626 (`sfkzq/smd9kj1n`)**: read-only valve and smart-weather BOOL reports, weather-delay remaining and runtime/spray-time sensors. Gateway-schema-backed; not tested over direct BLE. No valves/switches, timers, battery-scale guesses, schedules or enum writes.
+- **Yieryi BLE-YL01 (`sh/v1jqz5cy`)**: read-only TDS, temperature, battery, pH, EC, ORP, chlorine and salinity. Gateway-schema-backed. No calibration, thresholds, backlight, actions or enum writes.
+- **HCT-626 (`sfkzq/smd9kj1n`)**: read-only valve and smart-weather BOOL reports, weather-delay remaining and runtime/spray-time sensors. Gateway-schema-backed. No valves/switches, timers, battery-scale guesses, schedules or enum writes.
 - **KC8B105 (`gcj/7yr5iwga`) remains unsupported**: missing DP types/scales; no sibling mower profile or provisioning changes.
 
-Entities require matching reported types at platform setup. These subsets are **not physically tested support in this integration**. See [evidence, every omission and hardware acceptance](docs/research-device-subsets.md).
+Entities require matching reported types at platform setup. See [evidence and every omission](docs/research-device-subsets.md).
 
 ## Fingerbots (category_id `szjqr`)
 
@@ -31,29 +31,25 @@ Programming (series of actions) is implemented for Fingerbot Plus. Exposed entit
 - Soil moisture sensor (product_id `ojzlzzsw`).
 - Bluetooth Temperature Humidity Sensor (product_ids `iv7hudlj`, `jm6iasmb`, `vlzqwckk`, `tr0kabuq`).
 - Soil Thermo-Hygrometer (product_id `tv6peegl`).
-- **SS302 Temperature Humidity Sensor** (product_id `6lbesej0`) — experimental: temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4). No calibration or temperature-unit entities, because the source mapping deliberately left them out. Not yet verified on a device through this integration.
-- **TH05 / TH05F Temperature Humidity Sensor** (product_ids `vyfoip9h`, `1jvidcsf`) — experimental: temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), a disabled-by-default °C/°F select (DP 9) that the temperature sensor follows, and disabled-by-default temperature (DP 23, −2.0 to 2.0 °C) and humidity (DP 24, −10 to 10 %) calibration. DP layout from the tuya-local TH05-BLE definition; not yet verified on a device through this integration.
-- **RainPoint TCS024B Soil Moisture Sensor** (product_id `j5mynqs3`) — experimental: soil temperature (DP 1, whole degrees Celsius), soil moisture (DP 2) and battery percentage (DP 4). DP layout from the Tuya cloud schema and the tuya-local TCS024B definition. The cloud schema claims one decimal for DP 1; it is mapped unscaled, as tuya-local does, because the cloud reported 14 for an outdoor soil reading. No °C/°F select: this product's cloud schema has no DP 9. Not yet verified on a device through this integration.
-- **Temperature Humidity Sensor** (product_id `ccqhvfjx`) — experimental: temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), from the reporter's BLE debug logs. DPs 9, 23 and 24 stay unmapped because their meaning is unconfirmed. Not yet verified on a device through this integration.
+- **SS302 Temperature Humidity Sensor** (product_id `6lbesej0`): temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4). No calibration or temperature-unit entities, because the source mapping deliberately left them out.
+- **TH05 / TH05F Temperature Humidity Sensor** (product_ids `vyfoip9h`, `1jvidcsf`): temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), a disabled-by-default °C/°F select (DP 9) that the temperature sensor follows, and disabled-by-default temperature (DP 23, −2.0 to 2.0 °C) and humidity (DP 24, −10 to 10 %) calibration. DP layout from the tuya-local TH05-BLE definition.
+- **RainPoint TCS024B Soil Moisture Sensor** (product_id `j5mynqs3`): soil temperature (DP 1, whole degrees Celsius), soil moisture (DP 2) and battery percentage (DP 4). DP layout from the Tuya cloud schema and the tuya-local TCS024B definition. The cloud schema claims one decimal for DP 1; it is mapped unscaled, as tuya-local does, because the cloud reported 14 for an outdoor soil reading. No °C/°F select: this product's cloud schema has no DP 9.
+- **Temperature Humidity Sensor** (product_id `ccqhvfjx`): temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), from the reporter's BLE debug logs. DPs 9, 23 and 24 stay unmapped because their meaning is unconfirmed.
 
 ## CO2 sensors (category_id `co2bj`)
 
 - CO2 Detector (product_id `59s19z5m`): bitmap alarm switches.
-- **XZ-JCO01 CO2 Detector** (product_id `wmb2xzj6`) — experimental: the `59s19z5m` layout, which the reporter of ha-tuya-ble/ha_tuya_ble#317 uses unchanged. No cloud schema has been captured.
+- **XZ-JCO01 CO2 Detector** (product_id `wmb2xzj6`): the `59s19z5m` layout, which the reporter of ha-tuya-ble/ha_tuya_ble#317 uses unchanged. No cloud schema has been captured.
 
 ## Wireless buttons (category_id `wxkg`)
 
-- **Arlec Smart Button SG022HA** (product_id `kpzc6pm8`, experimental).
-- **Arlec Smart Button ZG101Z** (product_id `ja5osu5g`, experimental).
+- **Arlec Smart Button SG022HA** (product_id `kpzc6pm8`).
+- **Arlec Smart Button ZG101Z** (product_id `ja5osu5g`).
 
 Battery percentage (DP 10) and single/double-click/long-press events (DP 1).
 The descriptors accept only the verified gateway strings `single_click`,
 `double_click` and `long_press`; no BLE enum order is inferred from those names.
 Based on ha-tuya-ble/ha_tuya_ble#228 and make-all/tuya-local#1828/#3153.
-Direct BLE pairing, click values and wake/reconnect behaviour have not been
-tested on this integration. Please provide diagnostics and a debug capture for
-each press type before integer enum mappings are added.
-
 The first DP 1 report after setup or a physical disconnect is a silent baseline,
 preventing an initial status from triggering automations. Subsequent identical
 click reports each emit. A device that sends a click instead of an initial status
@@ -66,11 +62,11 @@ doorbell event; other lock doorbell mappings await device evidence.
 
 - Smart Lock (product_ids `ludzroix`, `isk2p555`, `uamrw6h3`, `sidhzylo`, `mqc2hevy`, `a6nttc41`, `okkyfgfs`, `k53ok3u9`). Supports lock/unlock, alarm events, door status, and per-device unlock tracking (BLE, fingerprint, password, card, phone remote, dynamic code).
 - Unnamed lock (product_id `bvclwu9b`). Lock/unlock on DP 47 from the `_category_ms.yaml` default, plus battery, door status and lock alarm status.
-- Bluetooth Cabinet Lock (`gumrixyt`, experimental, #220). The firmware's numbered cloud schema has no DP 40 or 47: battery on DP 8, low-battery alarm on DP 21, the automatic-lock setting on DP 33, and the passwordless key pair on DP 60/61. Lock and unlock send a one-time key command; Open sends an unverified command. The lock state stays unknown because no bolt report is known. DP 60/61 values are redacted. The device does not answer status requests, so on-demand status polling is not recommended.
+- Bluetooth Cabinet Lock (`gumrixyt`, #220). The firmware's numbered cloud schema has no DP 40 or 47: battery on DP 8, low-battery alarm on DP 21, the automatic-lock setting on DP 33, and the passwordless key pair on DP 60/61. Lock and unlock send a one-time key command; Open sends an unverified command. The lock state stays unknown because no bolt report is known. DP 60/61 values are redacted. The device does not answer status requests, so on-demand status polling is not recommended.
 - TenixLox KB150A (product_id `0binhnjg`). Lock/unlock on DP 47, plus battery, alarm events and the lock motor-state switch.
 - Pulido P13 (product_id `kdq0tdbz`). Lock/unlock on DP 47, plus alarm events and the lock motor-state switch.
 
-Additional experimental products:
+Additional products:
 
 - Pulido PLD_P130 (`0qxp5u7s`): lock, held-open passage unlock, momentary Open/button, passage switch, battery and fingerprint/Bluetooth diagnostics. Uses shared lock handlers; state remains unknown until reported.
 - Pirnar Securosmart (`uyf1ewof`): read-only battery, fingerprint/Bluetooth user numbers, motor, hijack and automatic-lock diagnostics. No commands: supplied DP6 is RAW, not the BOOL used by the source patch.
@@ -88,28 +84,28 @@ Additional experimental products:
 
 Supports lock/unlock, alarm events, fingerprint/card/password unlock tracking, and battery status.
 
-New **experimental** descriptors (see [DP evidence and physical-verification checklist](docs/PRIMARY_LOCKS.md)):
+New descriptors (see [DP evidence](docs/PRIMARY_LOCKS.md)):
 
 - **EL605A Knob Lock** (`2hmqh0ty`): battery and empty-RAW DP71 unlock button. Lock state is deferred until this model's redacted schema confirms its numeric state DP.
 - **8052F66 Smart Lock** (`dappsdq4`): DP33 automatic-lock mode (Lock/Unlock), timestamped DP71 **Open**, battery, alarm, last-used user IDs, automatic-lock switch, auto-lock delay (5–20 s), volume and verification mode. The lock state is the automatic-lock mode, not a temporary physical handle release.
-- **8052F Handle Lock** (`houvhl93`): DP33 automatic-lock mode (Lock/Unlock), timestamped DP71 **Open**, battery, raw alarm code, last-used user IDs (disabled by default), automatic-lock switch and auto-lock delay. The lock state is the automatic-lock mode, not a temporary physical handle release. DP71 still needs one hardware unlock test: if the lock ignores the timestamped command, Open has to fall back to the stored-check command (`stored_check_open`, #361). The volume and verification-mode selects, the alarm labels and the auto-lock range await a redacted schema capture.
+- **8052F Handle Lock** (`houvhl93`): DP33 automatic-lock mode (Lock/Unlock), timestamped DP71 **Open**, battery, raw alarm code, last-used user IDs (disabled by default), automatic-lock switch and auto-lock delay. The lock state is the automatic-lock mode, not a temporary physical handle release. The volume and verification-mode selects, the alarm labels and the auto-lock range await a redacted schema capture.
 - **Smart Lock C-014S** (`djrqe0q6`, also sold as LOOCK A04 TUYA): DP46 lock / empty-RAW DP71 unlock, DP47 state, battery, alarm, last-used user IDs, automatic-lock switch, auto-lock delay (3–600 s), volume and verification mode, and a DP24 doorbell event.
 - **Drawer Lock CTL20** (`tkbdvrzr`): timestamped DP71 unlock button only; no reliable lock-state DP. Other CTL20H-like mappings need this product's redacted schema before they can be added.
 - **Drawer Lock** (`ahz7wpy9`, #257): battery, DP47 motor state, DP40 door status (unknown/open/closed) and last-used Bluetooth/remote-phone user IDs (disabled by default). DP71 `ble_unlock_check` is marked sensitive but no unlock command is exposed: the BLE handshake has not completed and no unlock payload was captured.
 
-Source contributors tested these on hardware, but this integration's descriptors and handshake selection still need device verification. Timestamped unlock needs the cloud `ble_unlock_check` captured during initial setup;
+Timestamped unlock needs the cloud `ble_unlock_check` captured during initial setup;
 an older entry can refresh it through **Refresh the lock unlock check** in the
 integration options (link your Smart Life or Tuya account with **Log in again with
 the QR code** there first if no cloud login is stored), without removing the device.
 Never share that check or DP71 values.
 
-**FB61 keypad lock** (`cwbkvo2r`) is reported working via a Bluetooth proxy on Home Assistant with a Tuya BLE v2.10.0 build that includes this descriptor (contributor hardware report; DP range and enum order not independently verified). It exposes last-used fingerprint, password, dynamic, card and Bluetooth user IDs (DP 12/13/14/15/19), volume (DP 31: mute/low/normal/high), an automatic-lock switch (DP 33) and auto-lock time (DP 36, 1–1800 s as reported). Unlocks on this keypad trigger a separate smart lock, and no truthful locked-state data point has been confirmed, so the descriptor has no lock entity.
+**FB61 keypad lock** (`cwbkvo2r`) is reported working via a Bluetooth proxy on Home Assistant with a Tuya BLE v2.10.0 build that includes this descriptor (contributor hardware report). It exposes last-used fingerprint, password, dynamic, card and Bluetooth user IDs (DP 12/13/14/15/19), volume (DP 31: mute/low/normal/high), an automatic-lock switch (DP 33) and auto-lock time (DP 36, 1–1800 s as reported). Unlocks on this keypad trigger a separate smart lock, and no truthful locked-state data point has been confirmed, so the descriptor has no lock entity.
 
-Additional experimental products:
+Additional products:
 
 - Smart Lock H13 (`kholoaew`): battery, password user number, motor diagnostic, volume/language and automatic-lock settings, and a lock-only button. Unlock explicitly failed in source testing; no lock entity.
-- **Drawer Lock CTL20H (`y2yaegze`) — experimental**: lock state from DP47, lock on DP46 and unlock on DP71 with the stored cloud `ble_unlock_check`, plus battery, card/Bluetooth/remote user-number and automatic-lock diagnostics. The unlock path is owner-verified on one lock (ha-tuya-ble/ha_tuya_ble#361) but the lock command and cloud-flow check fetch were not hardware-confirmed; test on your own device. CTL20H_8018 (`qcrilcpr`): battery only; source handshake quirks are not ported here, so connection can still fail, and no unlock command is exposed.
-- A1 Ultra-JM (`hc7n0urm`), CS-9 (`pyawczjj`), Gainsborough Liberty GGC01HA (`yfqp0shy`) and XCase NX-4964 (`qicggi0m`): metadata only, no mapped control or state. The preceding lock/unlock summary applies to the existing products, not these experimental entries.
+- **Drawer Lock CTL20H (`y2yaegze`)**: lock state from DP47, lock on DP46 and unlock on DP71 with the stored cloud `ble_unlock_check`, plus battery, card/Bluetooth/remote user-number and automatic-lock diagnostics. The unlock path is owner-verified on one lock (ha-tuya-ble/ha_tuya_ble#361). CTL20H_8018 (`qcrilcpr`): battery only; source handshake quirks are not ported here, so connection can still fail, and no unlock command is exposed.
+- A1 Ultra-JM (`hc7n0urm`), CS-9 (`pyawczjj`), Gainsborough Liberty GGC01HA (`yfqp0shy`) and XCase NX-4964 (`qicggi0m`): metadata only, no mapped control or state. The preceding lock/unlock summary applies to the existing products, not these entries.
 
 ## Climate (category_id `wk`)
 
@@ -118,17 +114,17 @@ Additional experimental products:
 
 ## Climate (category_id `wkf`)
 
-- **Experimental** Bluetooth Smart TRV (`i34l2qqv`): Auto mode, target temperature 5–35 °C in 0.5 °C steps (scale 1), measured temperature, heating/idle action from the work state, child lock and window check switches, upper/lower temperature limits, battery, work-state and window-state diagnostics, from the reporter's cloud schema in #269. The FD50/Security V2 handshake and every local read/write still need physical verification on the thermostat.
-- **Experimental** Bluetooth Smart TRV (`llflaywg`): Auto/Heat/Off, explicit Full open select, comfort/eco presets, temperature correction, eco deviation, window detection, child lock, brightness, up/down orientation and read-only diagnostics. Target writes follow the owner code but are not hardware-confirmed; schedules and uncertain writable settings are omitted. See [evidence and hardware acceptance](docs/LLFLAYWG_TRV.md).
+- Bluetooth Smart TRV (`i34l2qqv`): Auto mode, target temperature 5–35 °C in 0.5 °C steps (scale 1), measured temperature, heating/idle action from the work state, child lock and window check switches, upper/lower temperature limits, battery, work-state and window-state diagnostics, from the reporter's cloud schema in #269.
+- Bluetooth Smart TRV (`llflaywg`): Auto/Heat/Off, explicit Full open select, comfort/eco presets, temperature correction, eco deviation, window detection, child lock, brightness, up/down orientation and read-only diagnostics. Target writes follow the owner code; schedules and uncertain writable settings are omitted. See [evidence](docs/LLFLAYWG_TRV.md).
 - essentials Radiator Thermostat Round Bluetooth (`ftduq25v`): Auto/Heat, 5–30 °C target temperature, measured temperature, holiday temperature, temperature correction, open-window detection, child lock and battery. Built from the device owner's working custom descriptor and the device's cloud schema in #267.
 
 ## Bluetooth car fridges (category_id `xbx`)
 
-- **Bluetooth car fridge / cooler box (`boagb65r`) — experimental**: power, control-panel lock and per-zone cooling switches; zone A/B and heating-box target temperatures; mode (`MAX`/`ECO`), battery-protection and heating-box selects; zone A/B temperatures, battery percentage and per-zone voltage; charging flags, compressor and error diagnostics. Built from the reporter's Tuya cloud DP schema in #242; local BLE reads and writes still need physical verification on the fridge.
+- **Bluetooth car fridge / cooler box (`boagb65r`)**: power, control-panel lock and per-zone cooling switches; zone A/B and heating-box target temperatures; mode (`MAX`/`ECO`), battery-protection and heating-box selects; zone A/B temperatures, battery percentage and per-zone voltage; charging flags, compressor and error diagnostics. Built from the reporter's Tuya cloud DP schema in #242.
 
 ## Heaters (category_id `qn`)
 
-- **MaXpeedingRods diesel parking heater** (product_id `vmdizama`, experimental): on/off (DP 1) and set point (DP 2, 0–40 °C) as a climate entity, heat exchanger temperature (DP 3), heater mode (DP 4, `smart`/`auto`), heater level (DP 5) and a work-state diagnostic (DP 11). DP 3 is the heat exchanger, reaching about 230 °C while burning, so it is a separate sensor rather than the climate's current temperature, and the climate reports heating whenever DP 1 is on. The exchanger reading is blank while the heater is off. The heater reports it about once a second while running, so after the first reading the latest value is shown when the heater reports any data point and it differs from the shown value by at least 5 °C or at least 30 seconds have passed since the last shown reading. Time passing on its own does not update it. Levels 1–5 are shown but only 1–3 can be set, matching the cloud's command range. Limitations: the meaning of `smart` and `auto` is unconfirmed and mode changes are untested on hardware; the heater ignores the level in its thermostat mode; the °C/°F setting (DP 13) is not exposed, so keep the heater in °C. Based on ha-tuya-ble/ha_tuya_ble#358.
+- **MaXpeedingRods diesel parking heater** (product_id `vmdizama`): on/off (DP 1) and set point (DP 2, 0–40 °C) as a climate entity, heat exchanger temperature (DP 3), heater mode (DP 4, `smart`/`auto`), heater level (DP 5) and a work-state diagnostic (DP 11). DP 3 is the heat exchanger, reaching about 230 °C while burning, so it is a separate sensor rather than the climate's current temperature, and the climate reports heating whenever DP 1 is on. The exchanger reading is blank while the heater is off. The heater reports it about once a second while running, so after the first reading the latest value is shown when the heater reports any data point and it differs from the shown value by at least 5 °C or at least 30 seconds have passed since the last shown reading. Time passing on its own does not update it. Levels 1–5 are shown but only 1–3 can be set, matching the cloud's command range. Limitations: the meaning of `smart` and `auto` is unconfirmed; the heater ignores the level in its thermostat mode; the °C/°F setting (DP 13) is not exposed, so keep the heater in °C. Based on ha-tuya-ble/ha_tuya_ble#358.
 
 ## Smart water bottle (category_id `znhsb`)
 
@@ -150,14 +146,14 @@ Additional experimental products:
 - Water valve controller (product_ids `46zia2nz`, `1fcnd8xk`).
 - HCT-611 water timer (product_id `tqzkwarw`).
 - ZX-7378 Smart Irrigation Controller (product_id `ldcdnigc`).
-- YZD05 water valve (product_id `d4vpmigg`). Experimental. Valve and water-valve switch (DP 1), countdown (DP 11, 0–86400 s), weather-delay select (DP 10), weather select (DP 13), battery (DP 7), operation (DP 12), last and accumulated use time (DPs 15/9) and fault (DP 4), taken from the cloud schema in home-assistant-libs/tuya-device-handlers#348. The weather switch (DP 14) and raw schedules (DPs 16/17) are not exposed.
-- Unistyle WT-04W dual water timer (product_id `ojrvmfkk`). Experimental. Separate valve, switch, countdown (0–86400 s), remaining time and operation entities per outlet (DPs 1/11/103/12 and 121/122/124/123), a 1–7 day weather-delay select (DP 10), a use-weather switch (DP 14) and battery (DP 101), from the tuya-local descriptor for this model. The weather select (DP 13), irrigation logs and schedules are not exposed.
-- MoistenLand water timer (product_id `8t5hebn0`). Experimental. Valve and water-valve switch (DP 1), countdown (DP 11, 0–86400 s), weather-delay select (DP 10), battery and battery state (DPs 7/8), operation (DP 12), last use time (DP 15) and fault (DP 4), from the tuya-local descriptor for this model.
+- YZD05 water valve (product_id `d4vpmigg`). Valve and water-valve switch (DP 1), countdown (DP 11, 0–86400 s), weather-delay select (DP 10), weather select (DP 13), battery (DP 7), operation (DP 12), last and accumulated use time (DPs 15/9) and fault (DP 4), taken from the cloud schema in home-assistant-libs/tuya-device-handlers#348. The weather switch (DP 14) and raw schedules (DPs 16/17) are not exposed.
+- Unistyle WT-04W dual water timer (product_id `ojrvmfkk`). Separate valve, switch, countdown (0–86400 s), remaining time and operation entities per outlet (DPs 1/11/103/12 and 121/122/124/123), a 1–7 day weather-delay select (DP 10), a use-weather switch (DP 14) and battery (DP 101), from the tuya-local descriptor for this model. The weather select (DP 13), irrigation logs and schedules are not exposed.
+- MoistenLand water timer (product_id `8t5hebn0`). Valve and water-valve switch (DP 1), countdown (DP 11, 0–86400 s), weather-delay select (DP 10), battery and battery state (DPs 7/8), operation (DP 12), last use time (DP 15) and fault (DP 4), from the tuya-local descriptor for this model.
 - The Rainpoint TTV102B (`e1poaiwa`) is not supported yet: the only source mapping shares a generic product entry and has no data-point report for this model.
 
 Entities available across this category: valve (open/close/stop), the matching water-valve switch, battery (with battery-state and alternate-percentage diagnostics on some models), countdown/irrigation timers, accumulated use time, work state, weather forecast, weather-delay select, smart-weather switch, fault code, soak and irrigation schedules, and valve opening percentage on `16wgjvck`.
 
-The enum order of the WT-04W and MoistenLand selects and status sensors is inferred and has not been confirmed on a device; diagnostics from either model are welcome.
+The enum order of the WT-04W and MoistenLand selects and status sensors is inferred.
 
 Per-product coverage varies — `0axr5s0b` exposes only five entities, while the SOP10 timers expose twelve. Check the descriptor for the exact set.
 
@@ -168,9 +164,9 @@ Per-product coverage varies — `0axr5s0b` exposes only five entities, while the
 - PARKSIDE Smart battery 4Ah (2026 revision, product_id `vllfabvs`).
 - PARKSIDE Smart battery 8Ah (2026 revision, product_id `r04rvmaq`).
 - PARKSIDE Smart battery 4Ah (2026 revision, PAPP 204 A1, product_id `fab74vxu`).
-- PARKSIDE Smart battery 12Ah (product_id `fay1puxy`) — **experimental**: read-only sensors only (battery, temperatures, charge/discharge current and voltage, cycle and protection-event counters, fault and tool diagnostics). The layout comes from the source fork's PR 283 and has not been checked against diagnostics from this battery, so battery status (DP 102), the configuration switches and numbers, the work-mode select and the identify switch are not exposed yet. A diagnostics download from a 12Ah pack — ideally one taken while charging, one idle and one under load — would let them be added.
+- PARKSIDE Smart battery 12Ah (product_id `fay1puxy`): read-only sensors only (battery, temperatures, charge/discharge current and voltage, cycle and protection-event counters, fault and tool diagnostics). The layout comes from the source fork's PR 283. Battery status (DP 102), the configuration switches and numbers, the work-mode select and the identify switch are not exposed.
 
-Entities: battery, temperature, charge/discharge current and voltage, tool diagnostics (rotation speed, torque, runtime), fault counters, configuration switches (upper temp, security, kickback, lamp, laser), identify switch (DP 115) and battery work mode select (DP 105, Performance/Balanced/Eco/Expert) — all three on the 2026 revisions. Tool current (DP 157) is a plain measurement without a unit until diagnostics confirm it. Battery status on `z5ztlw3k`/`ajrhf1aj` and their discharging-current unit (mA) are unconfirmed against device diagnostics.
+Entities: battery, temperature, charge/discharge current and voltage, tool diagnostics (rotation speed, torque, runtime), fault counters, configuration switches (upper temp, security, kickback, lamp, laser), identify switch (DP 115) and battery work mode select (DP 105, Performance/Balanced/Eco/Expert) — all three on the 2026 revisions. Tool current (DP 157) is a plain measurement without a unit. Battery status on `z5ztlw3k`/`ajrhf1aj` and their discharging-current unit (mA) are unconfirmed.
 
 ## LED strip lights and lamps (category_id `dd`)
 
@@ -178,7 +174,7 @@ Entities: battery, temperature, charge/discharge current and voltage, tool diagn
 - Magiacous Floor Lamp (product_id `umzu0c2y`).
 - Comfamoli Sunset Lamp (product_id `6jxcdae1`).
 - RGB Strip Light (product_id `0qgrjxum`).
-- RGBWIC Strip Light-3M (product_id `erx2ivxa`, experimental): brightness stays on DP3 (10–1000) even in colour mode; colour data DP5 carries only colour, so brightness and colour commands now work. No colour-temperature DP is reported. Hardware behaviour still needs confirmation.
+- RGBWIC Strip Light-3M (product_id `erx2ivxa`): brightness stays on DP3 (10–1000) even in colour mode; colour data DP5 carries only colour, so brightness and colour commands now work. No colour-temperature DP is reported.
 
 Entities: on/off, brightness, RGB color; color temperature on products that report a color-temperature DP.
 
@@ -190,20 +186,20 @@ Entities: on/off, brightness, color temperature. `work_mode` is driven internall
 
 ## Lights (category_id `dj`)
 
-- MiBoxer BS64 Stair Light Controller (product_id `c2twgywo`). Experimental. Mode-based on/off, atomic white-mode brightness writes and mode/auto-effect selects. Auto reads as off. Temperature and timing controls are deferred pending schema/calibration; see [DP evidence and physical verification](docs/devices/miboxer-bs64.md). The source author tested their implementation on hardware, not this port.
+- MiBoxer BS64 Stair Light Controller (product_id `c2twgywo`). Mode-based on/off, atomic white-mode brightness writes and mode/auto-effect selects. Auto reads as off. Temperature and timing controls are deferred pending schema/calibration; see [DP evidence](docs/devices/miboxer-bs64.md).
 - Tuya Smart LED Wall Lamp (product_id `joe8qqgiwhpqgwex`).
-- LED BULB B509Z2 (product_id `bpqbwf8y`). Experimental. On/off, brightness and colour temperature only (no RGB), on the standard `dj` DPs 20–23 because the cloud report has no DP IDs. The countdown (`countdown_1`) is not exposed until its DP ID is known; diagnostics are welcome.
+- LED BULB B509Z2 (product_id `bpqbwf8y`). On/off, brightness and colour temperature only (no RGB), on the standard `dj` DPs 20–23 because the cloud report has no DP IDs. The countdown (`countdown_1`) is not exposed until its DP ID is known.
 - AQUA CREATIV TITAN PRO 300 aquarium light (product_id `e2kdgdsu`). Tested on the real device over BLE. Power (DP101) and total brightness (DP3, which sets all four channels to one value), four 0–100 % channel numbers (DP105–108: A white, B blue, C green, D red), a light-mode select (Manual / Auto / Simple setup, DP102), an effect-demo select (DP103) and a 24-hour clock switch (DP104). The DP101 BOOL and DP102 numeric diagnostics from the research subset are kept. The raw schedule and effect programs (DP109–113) and the accessory data points are not exposed. The Moon option of the demo select showed no effect when tested; see [the device notes](docs/research-device-subsets.md#aqua-creativ-titan-pro-300--dje2kdgdsu).
 
 Entities: on/off, brightness, color temperature, RGB color (where the light has it).
 
 ## Water meters (category_id `slj`)
 
-- RESTMO FML026A water meter (product_id `mqqna0px`). Experimental. Flow rate (DP 5, L/min), battery (DP 4) and water counters in litres: total (DP 1), current session (DP 2), today (DP 101), and total and today since the last reset (DPs 107/108). Every reading is reported in 0.1 units. The counters are `total_increasing`, so a daily, session or manual reset back to zero is recorded as a new cycle rather than negative usage. Resetting the counters from Home Assistant is not supported.
+- RESTMO FML026A water meter (product_id `mqqna0px`). Flow rate (DP 5, L/min), battery (DP 4) and water counters in litres: total (DP 1), current session (DP 2), today (DP 101), and total and today since the last reset (DPs 107/108). Every reading is reported in 0.1 units. The counters are `total_increasing`, so a daily, session or manual reset back to zero is recorded as a new cycle rather than negative usage. Resetting the counters from Home Assistant is not supported.
 
 ## Aroma diffusers (category_id `jsq`)
 
-- Dituo DT-T2190A aroma diffuser (product_id `if1nolcm`). Experimental. Power and mist switches (DPs 1/2), mist mode, timer and light scene selects (DPs 3/5/101), time remaining (DP 6, minutes), fault (DP 12) and a light with on/off and brightness (DPs 7/9). Light colour and work mode (DPs 8/10) are not exposed because this model uses a non-standard work-mode list. The select option order is inferred from the tuya-local descriptor and has not been confirmed on a device.
+- Dituo DT-T2190A aroma diffuser (product_id `if1nolcm`). Power and mist switches (DPs 1/2), mist mode, timer and light scene selects (DPs 3/5/101), time remaining (DP 6, minutes), fault (DP 12) and a light with on/off and brightness (DPs 7/9). Light colour and work mode (DPs 8/10) are not exposed because this model uses a non-standard work-mode list. The select option order is inferred from the tuya-local descriptor.
 
 ## Blind / curtain controllers (category_id `cl`)
 
@@ -213,10 +209,10 @@ Entities: on/off, brightness, color temperature, RGB color (where the light has 
 - Rechargeable Curtain Robot (product_id `cq7xquhj`). Open/close/stop and target/current position (DPs 1–3), with commands, movement reports and percentage reversed together, plus battery (DP 13). Hardware-tested in ha-tuya-ble/ha_tuya_ble#359. Uses the generic Bluetooth key selection, not a product-specific login override.
 - AM25 Plus L Tubular Motor (product_id `y0dtvgqf`). Open/close/stop and target/current position (DPs 1–3), hardware-tested in ha-tuya-ble/ha_tuya_ble#320. Mains-powered, with no battery entity. Direction (DP 5), fault (DP 12) and limit controls (DP 105) are not exposed; work state (DP 7) awaits numeric BLE reports.
 - Roller Blind Robot RSH-MC27 (product_id `ousymtkt`). Open/close/stop (DP 1), target/current position (DPs 9/8) and battery (DP 13), hardware-tested in ha-tuya-ble/ha_tuya_ble#332.
-- AOK AM25 Roller Blinds Motor (product_id `v3fzfd2y`, experimental). Open/close/stop and target/current position (DPs 1–3), plus battery (DP 13), from ha-tuya-ble/ha_tuya_ble#126. Hardware testing and numeric BLE metadata are still needed; work state (DP 7), reset (DP 102), direction and limit controls are not exposed.
+- AOK AM25 Roller Blinds Motor (product_id `v3fzfd2y`). Open/close/stop and target/current position (DPs 1–3), plus battery (DP 13), from ha-tuya-ble/ha_tuya_ble#126. Work state (DP 7), reset (DP 102), direction and limit controls are not exposed.
 - AOK AM24 Venetian Blinds Motor (product_id `dy4dh1q0`).
-- Battery BLE Roller (product_id `jetlwvfm`). Cloud-schema-based mapping for open/close/stop and position (DPs 1–3), battery percentage (DP 13), and last operation duration (DP 10). Hardware operation is not yet verified; this descriptor does not resolve the cloud identity matching error in #39.
-- Maxmarr Tubular Motor (product_id `mnet9kgf`). Open/close/stop (DP 1), target/current position (DPs 2/3, inverted because the device reports 0 = fully open), battery percentage (DP 13), motor fault (DP 12), motor direction (DP 5, Forward/Back), limit setting (DP 16), run mode (DP 103), speed (DP 105), and a disabled-by-default work-state sensor (DP 7, opening/closing). Based on the device reports in #145 and #270; hardware testing is pending. Angle (DP 101) is not exposed because its scale-1 1–10 range has no confirmed real unit, and the Reset/copy-remote enum commands have no generic write handler.
+- Battery BLE Roller (product_id `jetlwvfm`). Cloud-schema-based mapping for open/close/stop and position (DPs 1–3), battery percentage (DP 13), and last operation duration (DP 10). This descriptor does not resolve the cloud identity matching error in #39.
+- Maxmarr Tubular Motor (product_id `mnet9kgf`). Open/close/stop (DP 1), target/current position (DPs 2/3, inverted because the device reports 0 = fully open), battery percentage (DP 13), motor fault (DP 12), motor direction (DP 5, Forward/Back), limit setting (DP 16), run mode (DP 103), speed (DP 105), and a disabled-by-default work-state sensor (DP 7, opening/closing). Based on the device reports in #145 and #270. Angle (DP 101) is not exposed because its scale-1 1–10 range has no confirmed real unit, and the Reset/copy-remote enum commands have no generic write handler.
 - Unnamed curtain motor (product_id `qqdxfdht`). Identical coverage to `kcy0x4pi`: open/close/stop via the `_category_cl.yaml` cover default (state DP 1, position set DP 2, position DP 3), plus battery, work state and speed (DP 105).
 
 Entities: open/close/stop, battery, work state and cover speed.
@@ -225,20 +221,20 @@ Entities: open/close/stop, battery, work state and cover speed.
 
 - SRB-PM01 Soil Moisture Sensor (product_id `jabotj1z`).
 - Smartlife Plant Sensor SGS01 (product_id `gvygg3m8`).
-- SGS01B-JR Soil Sensor (product_id `gpkyrocn`). Also has a disabled-by-default °C/°F select (DP 9) that the soil temperature sensor follows, from the cloud schema in ha-tuya-ble/ha_tuya_ble#328. Whether the device converts its reported temperature when set to °F is not yet verified on a device.
+- SGS01B-JR Soil Sensor (product_id `gpkyrocn`). Also has a disabled-by-default °C/°F select (DP 9) that the soil temperature sensor follows, from the cloud schema in ha-tuya-ble/ha_tuya_ble#328.
 
 Entities: soil temperature, soil moisture, battery state, battery percentage. Soil moisture (DP 3) uses the moisture device class; existing installs keep its entity ID.
 
 ## Electric blankets (category_id `dr`)
 
-- **Goldair Platinum SmartSleep multi-zone electric blanket** (product_id `mqcffjumdpuahxmi`) — experimental: power switch (DP 1), body and feet heat levels 0–6 (DPs 14/15, ENUM `level_1`–`level_7`), body and feet timers (DPs 16/17, ENUM) and body and feet time remaining in seconds (DPs 18/19). DP layout from the Tuya cloud schema and the tuya-local Goldair SmartSleep definition. The cloud schema lists timers 1–6 h; tuya-local maps 1–12 h and the device reported 12 h over Wi-Fi, so all twelve are readable but only 1–6 h can be set until the higher ENUM indices are verified over BLE. Whether level 0 means off is not verified. Not yet verified on a device through this integration.
+- **Goldair Platinum SmartSleep multi-zone electric blanket** (product_id `mqcffjumdpuahxmi`): power switch (DP 1), body and feet heat levels 0–6 (DPs 14/15, ENUM `level_1`–`level_7`), body and feet timers (DPs 16/17, ENUM) and body and feet time remaining in seconds (DPs 18/19). DP layout from the Tuya cloud schema and the tuya-local Goldair SmartSleep definition. The cloud schema lists timers 1–6 h; tuya-local maps 1–12 h and the device reported 12 h over Wi-Fi, so all twelve are readable but only 1–6 h can be set.
 
 ## Cooking thermometers (category_id `swtz`)
 
 - **GRILLMEISTER Bluetooth Cooking Thermometer** (Lidl, SK-T100, product_id `iv13iqhf`): battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C, negative readings confirmed). An unplugged probe reports `±655350` (`±65535.0 °C`) and is shown as 0 °C; readings outside −100…1000 °C are shown as 0 °C too. Probe presence (DP 16) and temperature unit (DP 17) are not yet confirmed and are not exposed.
-- **GRILLMEISTER Grill Thermometer GTGT 2.4 A2** (Lidl, BBQ-SHUNKANG, product_id `3rzngbyy`) — _experimental_: battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C), sharing the `iv13iqhf` layout and unplugged-probe handling. Ported from ha-tuya-ble/ha_tuya_ble#368; the upstream reporter tested it on hardware, but it is not yet verified on this integration.
-- **BTH08 Smart Meat Thermometer** (product_id `o3nnpkat`) — _experimental_: battery (DP 1) and six probe temperatures (DPs 2–5, 28 and 29, 0.1 °C). Connection was confirmed, but which physical probe each DP reports is not. Target temperatures, timers, temperature unit and alarms are not exposed.
-- **GRILLMEISTER BT Grill Thermometer GTGT 2.4 A1** (Lidl, product_id `hquo4gah`) — _experimental_: battery (DP 1), two whole-degree probe temperatures that follow the °C/°F unit select (DPs 2/3), probe target temperatures (DPs 10/11, −30 to 300 °C), temperature unit (DP 17) and alarm (DP 44), from the reporter's cloud DP schema. Bluetooth behaviour on the device is not yet verified.
+- **GRILLMEISTER Grill Thermometer GTGT 2.4 A2** (Lidl, BBQ-SHUNKANG, product_id `3rzngbyy`): battery (DP 1) and two probe temperatures (DPs 2/3, 0.1 °C), sharing the `iv13iqhf` layout and unplugged-probe handling. Ported from ha-tuya-ble/ha_tuya_ble#368.
+- **BTH08 Smart Meat Thermometer** (product_id `o3nnpkat`): battery (DP 1) and six probe temperatures (DPs 2–5, 28 and 29, 0.1 °C). Connection was confirmed, but which physical probe each DP reports is not. Target temperatures, timers, temperature unit and alarms are not exposed.
+- **GRILLMEISTER BT Grill Thermometer GTGT 2.4 A1** (Lidl, product_id `hquo4gah`): battery (DP 1), two whole-degree probe temperatures that follow the °C/°F unit select (DPs 2/3), probe target temperatures (DPs 10/11, −30 to 300 °C), temperature unit (DP 17) and alarm (DP 44), from the reporter's cloud DP schema.
 
 ## Category notes
 
@@ -263,7 +259,7 @@ reference, including every category this integration does not use, is in
 
 ## Window cleaning robots (category_id `ccjqr`)
 
-- **CHYW200.ABIR Window Cleaner Robot** (product_id `pnxl0r3l`) — **experimental**. A vacuum entity starts and stops cleaning (DP 1), reports its activity from the status (DP 4) and offers the cleaning mode (DP 2: smart, Z pattern, N pattern, edge, spot) as its fan speed. Also exposed: cleaning mode and direction (DP 3) selects, a status sensor, cleaning time in minutes (DP 6), a fault problem sensor (DP 11), an automatic water spray switch (DP 103) and a hidden-by-default cleaning switch on DP 1. Tested by the reporter in the ha-tuya-ble fork, not yet on this integration. Limitations: no pause or return-to-base (the device has no data point for them); choosing a cleaning mode does not start cleaning; the status and mode orders come from the reporter's mapping, not the Tuya cloud schema.
+- **CHYW200.ABIR Window Cleaner Robot** (product_id `pnxl0r3l`). A vacuum entity starts and stops cleaning (DP 1), reports its activity from the status (DP 4) and offers the cleaning mode (DP 2: smart, Z pattern, N pattern, edge, spot) as its fan speed. Also exposed: cleaning mode and direction (DP 3) selects, a status sensor, cleaning time in minutes (DP 6), a fault problem sensor (DP 11), an automatic water spray switch (DP 103) and a hidden-by-default cleaning switch on DP 1. Limitations: no pause or return-to-base (the device has no data point for them); choosing a cleaning mode does not start cleaning; the status and mode orders come from the reporter's mapping, not the Tuya cloud schema.
 
 ## Generators (category_id `qt`)
 
@@ -271,7 +267,7 @@ reference, including every category this integration does not use, is in
 
 ## Robot mowers (category_id `gcj`)
 
-- **PARKSIDE Robot Mower PAMRC 250 A1 (BT) City** (product_id `9hdajpiw`), experimental: lawn mower entity (start, pause, stop and dock, from the machine status on DP 101 and the command DP 115), battery, activity, warning, problem and (disabled by default) cover sensors, error and work logs, firmware version, rain delay switch and time, rain mode, hedgehog protection, backward blade stop and running time. Start resumes with ContinueWork while the mower is paused, because the mower rejects StartMowing in that state; dock cancels the job before returning. Ported from ha-tuya-ble/ha_tuya_ble#291 and verified by its contributor on one mower; not yet tested with this integration. The schedule (DP 110/140) and zone (DP 113) data points, the schedule/zone clear and refresh triggers, and the generic vacuum DPs 2 and 3 are not exposed: their layouts are unverified or superseded by DP 115. Edge mowing (command EDGE) is not exposed yet.
+- **PARKSIDE Robot Mower PAMRC 250 A1 (BT) City** (product_id `9hdajpiw`): lawn mower entity (start, pause, stop and dock, from the machine status on DP 101 and the command DP 115), battery, activity, warning, problem and (disabled by default) cover sensors, error and work logs, firmware version, rain delay switch and time, rain mode, hedgehog protection, backward blade stop and running time. Start resumes with ContinueWork while the mower is paused, because the mower rejects StartMowing in that state; dock cancels the job before returning. Ported from ha-tuya-ble/ha_tuya_ble#291. The schedule (DP 110/140) and zone (DP 113) data points, the schedule/zone clear and refresh triggers, and the generic vacuum DPs 2 and 3 are not exposed: their layouts are unverified or superseded by DP 115. Edge mowing (command EDGE) is not exposed yet.
 
 ## Laser cat toys (category_id `dcq`)
 

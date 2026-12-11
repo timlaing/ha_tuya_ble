@@ -1,4 +1,4 @@
-"""Public regression tests for the experimental MiBoxer BS64 descriptor."""
+"""Public regression tests for the MiBoxer BS64 descriptor."""
 
 from __future__ import annotations
 

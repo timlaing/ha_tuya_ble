@@ -1,4 +1,4 @@
-# Experimental: ha-tuya-ble/ha_tuya_ble PR 228 by @CloCkWeRX,
+# ha-tuya-ble/ha_tuya_ble PR 228 by @CloCkWeRX,
 # make-all/tuya-local issue 3153 verifies gateway DP1 strings and DP10 percent.
 # Cloud enum names are not BLE enum-order evidence; no integer mapping yet.
 category: wxkg

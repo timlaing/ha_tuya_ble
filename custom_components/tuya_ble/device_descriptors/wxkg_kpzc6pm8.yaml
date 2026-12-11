@@ -1,4 +1,4 @@
-# Experimental: ha-tuya-ble/ha_tuya_ble PR 228 by @CloCkWeRX,
+# ha-tuya-ble/ha_tuya_ble PR 228 by @CloCkWeRX,
 # make-all/tuya-local PR 1828. Verified gateway DP1 strings and DP10 percent.
 # No direct BLE enum-order capture: integer enum reports remain unmapped.
 category: wxkg

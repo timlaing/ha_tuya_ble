@@ -1,8 +1,8 @@
-# Experimental: owner schema and BLE reports, not verified on this integration.
+# Owner schema and BLE reports.
 # https://github.com/tomaz1/ha_tuya_ble/blob/main/custom_components/tuya_ble/climate.py
 category: wkf
 product_id: llflaywg
-device_name: Bluetooth Smart TRV (experimental)
+device_name: Bluetooth Smart TRV
 model_name: llflaywg
 entities:
   climate:

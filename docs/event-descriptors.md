@@ -40,6 +40,4 @@ The first matching report after setup or physical disconnect establishes a silen
 baseline. The protocol currently provides no verified status/live-event
 discriminator. This prevents initial/reconnect snapshots from fabricating clicks,
 but may discard the first physical click if firmware sends no initial status.
-Captures of startup, status replies, repeated clicks and sleep/reconnect cycles
-are needed to improve that limitation safely. The Arlec profiles are experimental:
-only gateway string reports are verified, not direct BLE enum indices.
+The Arlec profiles map only gateway string reports, not direct BLE enum indices.

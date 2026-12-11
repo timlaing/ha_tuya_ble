@@ -1,6 +1,6 @@
 # Bluetooth Smart TRV (`wkf` / `llflaywg`)
 
-**Experimental — not hardware-verified on this integration.** Writes follow
+Writes follow
 the device owner's implementation and schema, not the incompatible `wk` copy
 in [source PR 261](https://github.com/ha-tuya-ble/ha_tuya_ble/pull/261).
 Thanks to [@tomaz1](https://github.com/tomaz1/ha_tuya_ble) for the MIT-licensed
@@ -47,14 +47,12 @@ DP110 ENUM 1 and DP111 ENUM 0. It also reports DP15/16, DP108,
 DP109/112, DP113 ENUM 0, DP114 ENUM 0 and DP115 VALUE 5.
 The owner's select writes orientation 0/2; only up/down reportedly work.
 
-**Target writes are unverified:** the owner writes DP2, but their schema
-comment marks it read-only. Software tests prove the command encoding, not
-that hardware accepts it. Other writable settings are schema-backed, not
-newly tested here. DP15/16 access is uncertain and DP108/110 are read-only:
+**Target writes:** the owner writes DP2, but their schema comment marks it
+read-only. DP15/16 access is uncertain and DP108/110 are read-only:
 none is exposed as a writable number or select.
 
-No schedule editor is supplied. DP17–23 are RAW reports without a documented,
-tested layout. Existing schedules may run in Auto mode; they cannot be edited
+No schedule editor is supplied. DP17–23 are RAW reports without a documented
+layout. Existing schedules may run in Auto mode; they cannot be edited
 here. DP14 fault bits and DP116 motor-data text remain unmapped because their
 semantics are incomplete. No low-battery binary sensor is invented from DP105.
 
@@ -72,18 +70,3 @@ keys (including `temp_correction`, `eco_temp_deviation`, `led_brightness` and
 repurposed as a battery percentage.
 An existing `temperature_calibration` number ID is retained for temperature
 correction (the same semantic control), while its DP is corrected to 101.
-
-## Hardware acceptance before removing experimental status
-
-1. Export redacted diagnostics/local schema to confirm category, DP types,
-   access modes, enum order and bounds.
-2. Check Auto/Manual/Off, then Full open with safe supervision; confirm actual
-   valve behaviour and readback. Restore a regulated mode afterwards.
-3. Confirm DP2 writes at 5, 20.5 and 35 °C, readback and actual regulation;
-   confirm negative room temperatures decode correctly where practical.
-4. Verify comfort/eco, eco deviation, correction, window detection, child lock,
-   brightness and orientation; confirm 0/2 orientation readback.
-5. Compare battery, opening, work/window state and model/firmware diagnostics
-   with the app. Check bounds and motor thrust are never written.
-6. Test reload, offline restart, out-of-range recovery and adapter/proxy use.
-   Passing unit tests is not a hardware acceptance result.

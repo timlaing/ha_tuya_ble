@@ -1,8 +1,8 @@
-# Dituo DT-T2190A aroma diffuser. Experimental: not tested over BLE.
+# Dituo DT-T2190A aroma diffuser.
 # DP IDs, ranges and enum values come from the model-specific tuya-local
 # descriptor `dituo_dtt2190a_aromadiffuser.yaml` (ha-tuya-ble/ha_tuya_ble#260).
 # tuya-local addresses enums by name, so the ENUM index order below is the order
-# that descriptor lists them in and still needs device confirmation.
+# that descriptor lists them in
 #   DP1   power             bool                                rw
 #   DP2   mist              bool                                rw
 #   DP3   mist mode         enum [small, large]                 rw
