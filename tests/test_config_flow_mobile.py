@@ -49,7 +49,7 @@ from custom_components.tuya_ble.tuya_ble import (
 )
 from tests.conftest import make_credentials, verified_by
 from tests.test_advertisement import v4_advertisement
-from tests.test_config_flow import FakeManager, build_flow
+from tests.test_config_flow import FakeManager, _finish_qr_scan, build_flow
 from tests.test_config_flow_v4 import discovery
 
 DETECT = "custom_components.tuya_ble.config_flow.async_detect_v4_credentials"
@@ -139,7 +139,8 @@ async def complete_mobile_qr(
         assert (await flow.async_step_login({CONF_USER_CODE: "test-code"}))[
             "step_id"
         ] == "qr"
-        return cast(dict[str, Any], await flow.async_step_qr({}))
+        await flow.async_step_qr({})
+        return cast(dict[str, Any], await _finish_qr_scan(flow))
 
 
 def test_form_order_and_secure_password() -> None:

@@ -33,7 +33,7 @@ from custom_components.tuya_ble.const import (
 from custom_components.tuya_ble.diagnostics import async_get_config_entry_diagnostics
 from custom_components.tuya_ble.mobile_snapshot import capture_mobile_snapshot
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDeviceCredentials
-from tests.test_config_flow import FakeLogin
+from tests.test_config_flow import FakeLogin, _finish_qr_scan
 from tests.test_config_flow_options_credentials import options_flow
 from tests.test_init import _patch_deps
 from tests.test_lock_handlers import (
@@ -106,7 +106,8 @@ async def test_manual_entry_can_link_then_refresh(hass: HomeAssistant) -> None:
     assert (await flow.async_step_user({CONF_USER_CODE: "synthetic"}))[
         "step_id"
     ] == "qr"
-    login = await flow.async_step_qr({})
+    await flow.async_step_qr({})
+    login = await _finish_qr_scan(flow)
     assert login["type"] == FlowResultType.CREATE_ENTRY
     hass.config_entries.async_update_entry(entry, options=login["data"])
     assert dict(entry.data) == before

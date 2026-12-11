@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
     OptionsFlowWithConfigEntry,
 )
 from homeassistant.const import CONF_ADDRESS, UnitOfTime
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 import probatio
 from tuya_sharing import LoginControl
@@ -144,6 +145,14 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         self._qr_user_code: str = ""
         self._qr_code: str = ""
         self._qr_login_control = LoginControl()
+        self._qr_task = None
+        self._qr_removed = False
+
+    @callback
+    def async_remove(self) -> None:
+        """Cancel a QR scan when Home Assistant removes the options flow."""
+        self._cancel_qr_login()
+        super().async_remove()
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
