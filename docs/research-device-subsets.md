@@ -69,6 +69,8 @@ select DP102 (0 manual, 1 auto, 2 simple setup), effect-demo select DP103 (0 non
 1 auto, 2 simple setup, 3 moon, 4 thunderstorm, 5 cloudy), 24-hour clock switch
 DP104, and the DP101 BOOL and disabled-by-default DP102 numeric diagnostics. The
 generic `dj` DP20–24 defaults do nothing on this lamp and stay blocked.
+DP3 stores a new brightness, but the lamp applies it only after an off/on cycle
+(owner report); the brightness slider alone may not change the output.
 
 Not exposed: the raw programs DP109–113 and accessory data points DP114–120. The
 programs have a documented layout (an enable byte followed by times and levels)

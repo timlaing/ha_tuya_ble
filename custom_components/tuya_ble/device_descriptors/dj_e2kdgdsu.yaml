@@ -20,6 +20,8 @@
 # DP 119 signal and DP 120 broad (accessory / pairing related).
 # When the light is switched off the other channels read 0 %, but the lamp restores its own
 # stored channel values on switch-on, so write the channels explicitly after turning it on.
+# DP 3 stores a new brightness but the lamp applies it only after an off/on cycle; that is a
+# firmware behaviour, so the brightness slider alone may not change the output until toggled.
 category: dj
 product_id: e2kdgdsu
 manufacturer: AQUA CREATIV
