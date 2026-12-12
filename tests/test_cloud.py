@@ -1185,6 +1185,14 @@ def test_account_status_variants() -> None:
         (
             {
                 "success": True,
+                "result": {"devices": [{"id": "one"}], "total": 2, "lastRowKey": "2"},
+            },
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {
+                "success": True,
                 "result": {"devices": [{"id": "one"}], "total": 3, "lastRowKey": "2"},
             },
             1,
@@ -1223,6 +1231,15 @@ def test_account_page_reads_explicit_pagination(
             "success": True,
             "result": {"devices": [], "hasMore": True, "lastRowKey": "2"},
         },
+        {
+            "success": True,
+            "result": {
+                "devices": [{"id": "one"}],
+                "total": 2,
+                "hasMore": False,
+                "lastRowKey": "2",
+            },
+        },
     ],
 )
 def test_account_page_refuses_unrecognised_or_incomplete_shapes(
@@ -1230,6 +1247,34 @@ def test_account_page_refuses_unrecognised_or_incomplete_shapes(
 ) -> None:
     """An unverifiable or incomplete response can never yield a candidate."""
     assert _account_page(response, 1, 100) is None
+
+
+async def test_account_wide_lookup_follows_total_across_partial_pages(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A small first page with a larger total is not treated as complete."""
+    manager, calls = _account_manager([
+        _account_response([_account_record("first-id")], total=2),
+        _account_response([_account_record("second-id")], total=2),
+    ])
+    with (
+        patch("custom_components.tuya_ble.cloud._LOGGER.warning") as warning,
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert calls == [
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100}),
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100, "last_row_key": "2"}),
+    ]
+    assert any(
+        call.args == ("Multiple Tuya cloud devices match UUID %s", _ACCOUNT_UUID)
+        for call in warning.call_args_list
+    )
 
 
 def test_account_customer_device_requires_complete_fields() -> None:

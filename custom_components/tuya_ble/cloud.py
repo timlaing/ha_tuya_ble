@@ -261,22 +261,29 @@ def _account_records(result: Any) -> tuple[list[Any] | None, str | None]:
 
 
 def _account_has_more(
-    result: Any, response: Mapping[str, Any], page: int, page_size: int, count: int
-) -> bool:
-    """Read an explicit flag or total, falling back to the page size."""
+    result: Any, response: Mapping[str, Any], page_size: int, received: int
+) -> bool | None:
+    """Read an explicit flag or total, falling back to the page size.
+
+    A total is compared with the cumulative records already received, not with
+    a page number: cursor pages need not be full. ``None`` means the response's
+    flag and total contradict each other and cannot be trusted.
+    """
     flag = _account_flag(result)
     if flag is None:
         flag = _account_flag(response)
-    if flag is not None:
-        return flag
     total = _account_total(result)
     if total is None:
         total = _account_total(response)
-    return count >= page_size if total is None else page * page_size < total
+    if flag is not None and total is not None and not flag and received < total:
+        return None
+    if flag is not None:
+        return flag
+    return received >= page_size if total is None else received < total
 
 
 def _account_page(
-    response: Any, page: int, page_size: int
+    response: Any, page: int, page_size: int, received: int | None = None
 ) -> tuple[list[Mapping[str, Any]], bool, str | None] | None:
     """Return typed records, a more-pages flag and the next cursor.
 
@@ -293,9 +300,12 @@ def _account_page(
         return None
     if cursor is None:
         cursor = _account_string(response, *_ACCOUNT_CURSOR_KEYS)
-    has_more = _account_has_more(result, response, page, page_size, len(records))
-    if has_more and (not cursor or not records):
-        # Cursor pagination cannot advance, or an empty page claims more.
+    has_more = _account_has_more(
+        result, response, page_size, (received or 0) + len(records)
+    )
+    if has_more is None or (has_more and (not cursor or not records)):
+        # Contradictory pagination, no way to advance, or an empty page that
+        # still claims more: none of these is a complete answer.
         return None
     return [item for item in records if isinstance(item, Mapping)], has_more, cursor
 
@@ -521,7 +531,7 @@ class HASSTuyaBLEDeviceManager:
             response = await self._hass.async_add_executor_job(
                 api.get, _ACCOUNT_DEVICES_PATH, params
             )
-            parsed = _account_page(response, page, _ACCOUNT_PAGE_SIZE)
+            parsed = _account_page(response, page, _ACCOUNT_PAGE_SIZE, seen)
             if parsed is None:
                 self._account_lookup_failed = True
                 _LOGGER.debug("Account-wide device response was invalid or incomplete")
