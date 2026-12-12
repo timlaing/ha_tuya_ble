@@ -45,7 +45,8 @@ _ACCOUNT_TOTAL_KEYS = ("total", "totalCount", "total_count")
 _ACCOUNT_CURSOR_KEYS = ("last_row_key", "lastRowKey")
 
 TUYA_SHARING_LOGGER = "tuya_sharing"
-_REDACTED_UNLOCK_CHECK = "<redacted>"
+_REDACTED = "<redacted>"
+_REDACTED_UNLOCK_CHECK = _REDACTED
 # The decrypted cloud response can carry the check in two shapes: as a field
 # ("ble_unlock_check": "<check>") and as a status item ({"code": "ble_unlock_check",
 # "value": "<check>"}). The latter is masked regardless of the check's validity.
@@ -71,7 +72,7 @@ _CLOUD_KEY_FIELD_RE = re.compile(
     r"(?P<value>[^\"'\s,}\]]+)",
     re.IGNORECASE,
 )
-_REDACTED_SECRET = "<redacted>"
+_REDACTED_SECRET = _REDACTED
 
 
 def _redact_unlock_check(message: str) -> str:
@@ -242,6 +243,38 @@ def _account_total(payload: Any) -> int | None:
     return None
 
 
+def _account_records(result: Any) -> tuple[list[Any] | None, str | None]:
+    """Return the account's typed record list and its next-page cursor."""
+    if isinstance(result, Mapping):
+        records = next(
+            (
+                value
+                for key in _ACCOUNT_LIST_KEYS
+                if isinstance((value := result.get(key)), list)
+            ),
+            None,
+        )
+        return records, _account_string(result, *_ACCOUNT_CURSOR_KEYS)
+    if isinstance(result, list):
+        return result, None
+    return None, None
+
+
+def _account_has_more(
+    result: Any, response: Mapping[str, Any], page: int, page_size: int, count: int
+) -> bool:
+    """Read an explicit flag or total, falling back to the page size."""
+    flag = _account_flag(result)
+    if flag is None:
+        flag = _account_flag(response)
+    if flag is not None:
+        return flag
+    total = _account_total(result)
+    if total is None:
+        total = _account_total(response)
+    return count >= page_size if total is None else page * page_size < total
+
+
 def _account_page(
     response: Any, page: int, page_size: int
 ) -> tuple[list[Mapping[str, Any]], bool, str | None] | None:
@@ -255,39 +288,14 @@ def _account_page(
     if not isinstance(response, Mapping) or response.get("success") is False:
         return None
     result = response.get("result")
-    cursor: str | None = None
-    if isinstance(result, Mapping):
-        records = next(
-            (
-                value
-                for key in _ACCOUNT_LIST_KEYS
-                if isinstance((value := result.get(key)), list)
-            ),
-            None,
-        )
-        cursor = _account_string(result, *_ACCOUNT_CURSOR_KEYS)
-    elif isinstance(result, list):
-        records = result
-    else:
-        return None
+    records, cursor = _account_records(result)
     if records is None:
         return None
     if cursor is None:
         cursor = _account_string(response, *_ACCOUNT_CURSOR_KEYS)
-    has_more = _account_flag(result)
-    if has_more is None:
-        has_more = _account_flag(response)
-    if has_more is None:
-        total = _account_total(result)
-        if total is None:
-            total = _account_total(response)
-        has_more = (
-            len(records) >= page_size if total is None else page * page_size < total
-        )
-    if has_more and not cursor:
-        # Cursor pagination cannot advance without the supplied row key.
-        return None
-    if not records and has_more:
+    has_more = _account_has_more(result, response, page, page_size, len(records))
+    if has_more and (not cursor or not records):
+        # Cursor pagination cannot advance, or an empty page claims more.
         return None
     return [item for item in records if isinstance(item, Mapping)], has_more, cursor
 
@@ -878,7 +886,7 @@ def filter_cloud_info(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     fields = snapshot.get("fields")
     if isinstance(fields, Mapping):
         filtered["fields"] = {
-            str(key): value if _is_exportable_field(str(key), value) else "<redacted>"
+            str(key): value if _is_exportable_field(str(key), value) else _REDACTED
             for key, value in fields.items()
         }
     return filtered

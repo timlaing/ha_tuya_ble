@@ -82,6 +82,7 @@ from .tuya_ble import (
 )
 
 PROBE_MAX_CANDIDATES = 10
+_CLOUD_REFRESH_FAILED_LOG = "%s: Tuya cloud refresh failed"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -413,11 +414,11 @@ class TuyaBLEConfigFlow(
         except Exception:  # pylint: disable=broad-exception-caught
             # A cached candidate may still pass a genuine authenticated read.
             # Do not log SDK exceptions: they can contain cloud credentials.
-            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
             return None, True
         if credentials is None and getattr(manager, "account_lookup_failed", False):
             # A failed account-wide fallback is not proof the device is absent.
-            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
             return None, True
         return credentials, False
 
@@ -429,7 +430,7 @@ class TuyaBLEConfigFlow(
             await manager.async_refresh()
         except Exception:  # pylint: disable=broad-exception-caught
             # Do not log SDK exceptions: they can contain cloud credentials.
-            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
             return True
         return False
 
