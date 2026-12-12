@@ -1477,3 +1477,24 @@ def test_ldcg_brightness_thermometer_maps_the_reported_data_points() -> None:
         "humidity": (7, 10.0, ["7"]),
         "battery": (4, 1.0, None),
     }
+
+
+def test_ldcg_rv_tank_sensor_maps_distance_to_liquid() -> None:
+    """The ``ldcg`` RV Tank Sensor Monitor reports one distance, not a brightness.
+
+    Tuya files this ultrasonic tank sensor under the luminance category and its
+    cloud schema names the only data point ``bright_value`` (DP 2), but the
+    value is the distance from the sensor to the liquid surface in millimetres.
+    ``liquid_depth`` is kept as a legacy key so an entity created by a
+    hand-written descriptor is adopted.
+    """
+    product = get_registry().get("ldcg", "vsa5hkds")
+    assert product is not None
+    assert product.device_name == "RV Tank Sensor Monitor"
+    (desc,) = product.get("sensor")
+    assert (desc.dp_id, desc.translation_key, desc.legacy_keys) == (
+        2,
+        "distance_to_liquid",
+        ["liquid_depth"],
+    )
+    assert (desc.device_class, desc.unit) == ("distance", "mm")
