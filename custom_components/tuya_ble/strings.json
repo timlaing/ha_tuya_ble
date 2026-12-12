@@ -533,6 +533,9 @@
       "humidity": {
         "name": "[%key:component::sensor::entity_component::humidity::name%]"
       },
+      "illuminance": {
+        "name": "[%key:component::sensor::entity_component::illuminance::name%]"
+      },
       "moisture": {
         "name": "[%key:component::sensor::entity_component::moisture::name%]"
       },

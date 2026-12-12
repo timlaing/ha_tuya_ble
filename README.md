@@ -304,6 +304,7 @@ The integration supports a broad range of Tuya BLE devices across the following 
 | Ceiling lights (`xdd`)                   | Globo WiFi/BLE CCT ceiling light                                                                                                       |
 | Blinds & curtains (`cl`)                 | Blind/curtain controllers, venetian blind motors                                                                                       |
 | Plant sensors (`zwjcy`)                  | Soil moisture / plant sensors                                                                                                          |
+| Luminance sensors (`ldcg`)               | Brightness thermometers (illuminance, temperature, humidity)                                                                           |
 | Electric blankets (`dr`)                 | Goldair SmartSleep multi-zone blanket                                                                                                  |
 | Generators (`qt`)                        | MaXpeedingRods MXR4000GT inverter generator                                                                                            |
 | Window cleaning robots (`ccjqr`)         | CHYW200.ABIR window cleaner                                                                                                            |
