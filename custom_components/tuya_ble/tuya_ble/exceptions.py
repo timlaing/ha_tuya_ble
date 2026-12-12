@@ -78,8 +78,28 @@ class TuyaBLEOutgoingDataLengthError(TuyaBLEError):
 class TuyaBLEDeviceError(TuyaBLEError):
     """Raised when Tuya BLE device returned error in response to command."""
 
+    _MESSAGE = "BLE device returned error code {code}"
+
     def __init__(self, code: int) -> None:
-        super().__init__(f"BLE device returned error code {code}")
+        super().__init__(self._MESSAGE.format(code=code))
+
+
+class TuyaBLEConnectionLostError(TuyaBLEDeviceError):
+    """Raised when the BLE link drops before an awaited response arrives.
+
+    Deliberately a subclass of TuyaBLEDeviceError: callers already handle a
+    failed command exchange through that type (for example the authenticated
+    probe classifies a dropped PAIR as retryable), and a lost link must keep
+    reaching those recovery paths. Only the message differs, so a log never
+    reads like a code the device reported.
+    """
+
+    _MESSAGE = "BLE connection lost before the device responded"
+
+    def __init__(self) -> None:
+        # _MESSAGE renders no code; the argument only satisfies the inherited
+        # constructor contract that keeps this a TuyaBLEDeviceError.
+        super().__init__(0)
 
 
 class TuyaBLEResponseTimeoutError(TuyaBLEError):

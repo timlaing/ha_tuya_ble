@@ -22,7 +22,11 @@ from .const import (
     ConnectionProfile,
     TuyaBLECode,
 )
-from .exceptions import BLE_CONNECTION_EXCEPTIONS, TuyaBLEDeviceError
+from .exceptions import (
+    BLE_CONNECTION_EXCEPTIONS,
+    TuyaBLEConnectionLostError,
+    TuyaBLEDeviceError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 MTU_NEGOTIATION_TIMEOUT = 2.0
@@ -194,6 +198,12 @@ class TuyaBLEConnectionProfile:
             if await self._send_packet_while_connected(code, build(), 0, True):
                 return True
             _LOGGER.debug("%s: Sending %s request failed", self.address, name)
+        except TuyaBLEConnectionLostError:
+            # The link dropped while waiting: not a device-reported error, so
+            # no device-error traceback (issue #257).
+            _LOGGER.debug(
+                "%s: Connection lost while sending %s request", self.address, name
+            )
         except BLE_CONNECTION_EXCEPTIONS:
             _LOGGER.debug(
                 "%s: Sending %s request failed", self.address, name, exc_info=True

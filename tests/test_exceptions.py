@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.tuya_ble.tuya_ble.exceptions import (
+    TuyaBLEConnectionLostError,
     TuyaBLEDataCRCError,
     TuyaBLEDataFormatError,
     TuyaBLEDataLengthError,
@@ -59,6 +60,18 @@ def test_device_error_message_contains_code() -> None:
     """Assert the device error message embeds the error code."""
     with pytest.raises(TuyaBLEDeviceError, match="error code 7"):
         raise TuyaBLEDeviceError(7)
+
+
+def test_connection_lost_error_stays_a_device_error() -> None:
+    """Existing ``except TuyaBLEDeviceError`` handlers must keep catching it."""
+    assert issubclass(TuyaBLEConnectionLostError, TuyaBLEDeviceError)
+
+
+def test_connection_lost_error_names_the_disconnect() -> None:
+    """A dropped link must never read like an error code the device sent."""
+    error = TuyaBLEConnectionLostError()
+    assert "connection lost" in str(error)
+    assert "error code" not in str(error)
 
 
 @pytest.mark.parametrize("protocol", [3, 4])

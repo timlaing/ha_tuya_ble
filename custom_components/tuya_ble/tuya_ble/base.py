@@ -37,7 +37,7 @@ from .const import (
     TuyaBLEDataPointType,
 )
 from .datapoints import TuyaBLEDataPoint, TuyaBLEDataPoints
-from .exceptions import TuyaBLEDeviceError
+from .exceptions import TuyaBLEConnectionLostError, TuyaBLEDeviceError
 from .manager import AbstractTuyaBLEDeviceManager, TuyaBLEDeviceCredentials
 from .protocol_mixin import (
     BLE_CONNECTION_EXCEPTIONS,
@@ -636,12 +636,18 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         await self._discard_client(client)
 
     def _cancel_pending_responses(self) -> None:
-        """Fail every awaited response so no sender waits for its full timeout."""
+        """Fail every awaited response so no sender waits for its full timeout.
+
+        A dropped link, not the device, ends these waits: raising
+        TuyaBLEConnectionLostError keeps the failure catchable as the
+        TuyaBLEDeviceError that callers already handle, without a message that
+        claims the device returned an error code.
+        """
         pending = list(self._input_expected_responses.items())
         self._input_expected_responses.clear()
         for seq_num, future in pending:
             if not future.done():
-                future.set_exception(TuyaBLEDeviceError(0))
+                future.set_exception(TuyaBLEConnectionLostError())
             _LOGGER.debug(
                 "%s: Cancelled pending response for packet #%s", self.address, seq_num
             )
