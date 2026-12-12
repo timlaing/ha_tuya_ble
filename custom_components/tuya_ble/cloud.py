@@ -42,6 +42,7 @@ _ACCOUNT_MIN_KEY_LENGTH = 6
 _ACCOUNT_LIST_KEYS = ("devices", "deviceList", "list", "data")
 _ACCOUNT_MORE_KEYS = ("hasMore", "has_more", "hasNext", "has_next")
 _ACCOUNT_TOTAL_KEYS = ("total", "totalCount", "total_count")
+_ACCOUNT_CURSOR_KEYS = ("last_row_key", "lastRowKey")
 
 TUYA_SHARING_LOGGER = "tuya_sharing"
 _REDACTED_UNLOCK_CHECK = "<redacted>"
@@ -63,6 +64,14 @@ _UNLOCK_CHECK_VALUE_CODE_RE = re.compile(
     r"ble_unlock_check[\"']?)"
 )
 _UNLOCK_CHECK_TOKEN_RE = re.compile(r"[A-Za-z0-9+/]{20,}={0,2}")
+# The SDK logs decrypted responses before returning them. Account-wide replies
+# can carry BLE keys, so mask those fields before any handler sees the record.
+_CLOUD_KEY_FIELD_RE = re.compile(
+    r"(?P<prefix>[\"']?(?:local_?key|sec_?key)[\"']?\s*:\s*)(?P<quote>[\"']?)"
+    r"(?P<value>[^\"'\s,}\]]+)",
+    re.IGNORECASE,
+)
+_REDACTED_SECRET = "<redacted>"
 
 
 def _redact_unlock_check(message: str) -> str:
@@ -96,8 +105,18 @@ def _redact_unlock_check(message: str) -> str:
     )
 
 
+def _redact_cloud_secrets(message: str) -> str:
+    """Return a message with cloud unlock checks and BLE keys masked."""
+    return _CLOUD_KEY_FIELD_RE.sub(
+        lambda match: (
+            f"{match.group('prefix')}{match.group('quote')}{_REDACTED_SECRET}"
+        ),
+        _redact_unlock_check(message),
+    )
+
+
 class _UnlockCheckRedactionFilter(logging.Filter):
-    """Keep cloud unlock checks out of every handler's output."""
+    """Keep cloud unlock checks and BLE keys out of every handler's output."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Redact the record's message in place, never dropping the record."""
@@ -106,7 +125,7 @@ class _UnlockCheckRedactionFilter(logging.Filter):
         except KeyError, TypeError, ValueError:
             # A record no handler could format either is left as it is.
             message = ""
-        redacted = _redact_unlock_check(message)
+        redacted = _redact_cloud_secrets(message)
         if redacted != message:
             record.msg = redacted
             record.args = ()
@@ -225,16 +244,18 @@ def _account_total(payload: Any) -> int | None:
 
 def _account_page(
     response: Any, page: int, page_size: int
-) -> tuple[list[Mapping[str, Any]], bool]:
-    """Return typed records and whether another page may exist.
+) -> tuple[list[Mapping[str, Any]], bool, str | None] | None:
+    """Return typed records, a more-pages flag and the next cursor.
 
-    Only an explicitly typed list is accepted. With no explicit pagination
-    signal, a short page is treated as the last one; a full page is followed
-    until the bounded page loop ends, at which point the lookup refuses.
+    Return ``None`` for a response that cannot be trusted as a complete page:
+    an unrecognised shape, a page advertising more results without a cursor,
+    or an empty page that still claims more. A valid empty terminal page is
+    kept, so a completed scan can prove there was no match.
     """
     if not isinstance(response, Mapping) or response.get("success") is False:
-        return [], False
+        return None
     result = response.get("result")
+    cursor: str | None = None
     if isinstance(result, Mapping):
         records = next(
             (
@@ -244,12 +265,15 @@ def _account_page(
             ),
             None,
         )
+        cursor = _account_string(result, *_ACCOUNT_CURSOR_KEYS)
     elif isinstance(result, list):
         records = result
     else:
-        return [], False
+        return None
     if records is None:
-        return [], False
+        return None
+    if cursor is None:
+        cursor = _account_string(response, *_ACCOUNT_CURSOR_KEYS)
     has_more = _account_flag(result)
     if has_more is None:
         has_more = _account_flag(response)
@@ -260,7 +284,12 @@ def _account_page(
         has_more = (
             len(records) >= page_size if total is None else page * page_size < total
         )
-    return [item for item in records if isinstance(item, Mapping)], has_more
+    if has_more and not cursor:
+        # Cursor pagination cannot advance without the supplied row key.
+        return None
+    if not records and has_more:
+        return None
+    return [item for item in records if isinstance(item, Mapping)], has_more, cursor
 
 
 def _account_matches(
@@ -334,6 +363,12 @@ class HASSTuyaBLEDeviceManager:
         self._hass = hass
         self._data = data
         self._manager: Manager | None = None
+        self._account_lookup_failed = False
+
+    @property
+    def account_lookup_failed(self) -> bool:
+        """Whether the last UUID lookup failed while consulting the account."""
+        return self._account_lookup_failed
 
     async def initialize(self) -> None:
         """Create tuya_sharing.Manager from stored token info."""
@@ -373,6 +408,7 @@ class HASSTuyaBLEDeviceManager:
         if self._manager is None:
             raise ConfigEntryNotReady("Failed to initialize Tuya cloud manager")
 
+        self._account_lookup_failed = False
         if force_update:
             await self._hass.async_add_executor_job(self._manager.update_device_cache)
 
@@ -434,9 +470,11 @@ class HASSTuyaBLEDeviceManager:
                     return None
                 return await self._async_build_account_device(record, repository)
         except TimeoutError:
+            self._account_lookup_failed = True
             _LOGGER.debug("Account-wide device lookup timed out")
         except Exception:  # pylint: disable=broad-exception-caught
             # SDK errors can carry credentials; never echo or log them.
+            self._account_lookup_failed = True
             _LOGGER.debug("Account-wide device lookup failed")
         return None
 
@@ -460,22 +498,30 @@ class HASSTuyaBLEDeviceManager:
         categories: frozenset[str],
         deadline: float,
     ) -> Mapping[str, Any] | None:
-        """Scan bounded pages, refusing ambiguous or incomplete answers."""
+        """Scan bounded cursor pages, refusing ambiguous or incomplete answers."""
         seen = 0
         matches: list[Mapping[str, Any]] = []
-        has_more = False
+        cursor: str | None = None
         for page in range(1, _ACCOUNT_MAX_PAGES + 1):
             if time.monotonic() >= deadline:
+                self._account_lookup_failed = True
                 _LOGGER.debug("Account-wide device lookup deadline reached")
                 return None
+            params: dict[str, Any] = {"size": _ACCOUNT_PAGE_SIZE}
+            if cursor:
+                params["last_row_key"] = cursor
             response = await self._hass.async_add_executor_job(
-                api.get,
-                _ACCOUNT_DEVICES_PATH,
-                {"pageNo": page, "pageSize": _ACCOUNT_PAGE_SIZE},
+                api.get, _ACCOUNT_DEVICES_PATH, params
             )
-            records, has_more = _account_page(response, page, _ACCOUNT_PAGE_SIZE)
+            parsed = _account_page(response, page, _ACCOUNT_PAGE_SIZE)
+            if parsed is None:
+                self._account_lookup_failed = True
+                _LOGGER.debug("Account-wide device response was invalid or incomplete")
+                return None
+            records, has_more, cursor = parsed
             seen += len(records)
             if seen > _ACCOUNT_MAX_RECORDS:
+                self._account_lookup_failed = True
                 _LOGGER.debug("Account-wide device list exceeded the record cap")
                 return None
             matches.extend(_account_matches(records, uuid, product_id, categories))
@@ -488,11 +534,12 @@ class HASSTuyaBLEDeviceManager:
             ):
                 _LOGGER.warning("Multiple Tuya cloud devices match UUID %s", uuid)
                 return None
-            if not has_more or not records:
+            if not has_more:
                 break
         else:
             # Every scanned page asked for another one; the remainder cannot
             # be checked for duplicate UUIDs, so refuse instead of guessing.
+            self._account_lookup_failed = True
             _LOGGER.debug("Account-wide device list exceeded the page cap")
             return None
         return matches[0] if matches else None
@@ -515,6 +562,11 @@ class HASSTuyaBLEDeviceManager:
                 # SDK errors can carry credentials; never echo or log them.
                 _LOGGER.debug("Account-wide device enrichment failed")
                 return False
+        if not (device.function and device.status_range and device.local_strategy):
+            # A successful repository call may still leave the local schema
+            # empty; refusing avoids credentials with unusable DP metadata.
+            _LOGGER.debug("Account-wide device enrichment was incomplete")
+            return False
         return True
 
     async def async_refresh(self) -> None:

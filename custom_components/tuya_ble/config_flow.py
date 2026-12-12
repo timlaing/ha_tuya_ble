@@ -415,6 +415,10 @@ class TuyaBLEConfigFlow(
             # Do not log SDK exceptions: they can contain cloud credentials.
             _LOGGER.warning("%s: Tuya cloud refresh failed", address)
             return None, True
+        if credentials is None and getattr(manager, "account_lookup_failed", False):
+            # A failed account-wide fallback is not proof the device is absent.
+            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            return None, True
         return credentials, False
 
     async def _async_refresh_cloud(

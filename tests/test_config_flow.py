@@ -918,7 +918,8 @@ async def test_lookup_credentials_forwards_product_hint(hass: HomeAssistant) -> 
     """A decoded product ID reaches both credential lookup attempts."""
     flow = build_flow(hass)
     manager = SimpleNamespace(
-        get_device_credentials_by_uuid=AsyncMock(return_value=None)
+        get_device_credentials_by_uuid=AsyncMock(return_value=None),
+        account_lookup_failed=False,
     )
 
     credentials, refresh_failed = await flow._async_lookup_credentials(
@@ -931,3 +932,21 @@ async def test_lookup_credentials_forwards_product_hint(hass: HomeAssistant) -> 
         call("1234567890abcdef", force_update=False, product_id="hquo4gah"),
         call("1234567890abcdef", force_update=True, product_id="hquo4gah"),
     ]
+
+
+async def test_lookup_credentials_reports_account_lookup_failure(
+    hass: HomeAssistant,
+) -> None:
+    """A failed account-wide fallback is reported as a cloud refresh failure."""
+    flow = build_flow(hass)
+    manager = SimpleNamespace(
+        get_device_credentials_by_uuid=AsyncMock(return_value=None),
+        account_lookup_failed=True,
+    )
+
+    credentials, refresh_failed = await flow._async_lookup_credentials(
+        cast(Any, manager), "AA:BB:CC:DD:EE:FF", "1234567890abcdef", "hquo4gah"
+    )
+
+    assert credentials is None
+    assert refresh_failed is True

@@ -999,6 +999,42 @@ def test_tuya_sharing_debug_output_is_redacted_for_every_handler() -> None:
     assert _REDACTED_UNLOCK_CHECK in captured[0]
 
 
+def test_tuya_sharing_debug_output_masks_account_keys() -> None:
+    """The SDK's decrypted response log cannot expose account-wide BLE keys."""
+    sdk_logger = logging.getLogger(TUYA_SHARING_LOGGER)
+    captured: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            """Record the formatted output of this handler."""
+            captured.append(self.format(record))
+
+    handler = _Capture()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    sdk_logger.addHandler(handler)
+    sdk_logger.setLevel(logging.DEBUG)
+    try:
+        sdk_logger.debug(
+            "response ret = %s",
+            {
+                "result": {
+                    "devices": [
+                        {
+                            "localKey": _ACCOUNT_KEY,
+                            "secKey": _ACCOUNT_SECRET,
+                        }
+                    ]
+                }
+            },
+        )
+    finally:
+        sdk_logger.removeHandler(handler)
+    assert len(captured) == 1
+    assert _ACCOUNT_KEY not in captured[0]
+    assert _ACCOUNT_SECRET not in captured[0]
+    assert captured[0].count("<redacted>") == 2
+
+
 _ACCOUNT_UUID = "1234567890abcdef"
 _ACCOUNT_PRODUCT = "hquo4gah"
 _ACCOUNT_CATEGORY = "swtz"
@@ -1080,10 +1116,20 @@ def _account_manager(
     hass = FakeHass()
     manager = HASSTuyaBLEDeviceManager(cast(Any, hass), {})
     calls: list[tuple[str, dict[str, Any]]] = []
+    # Model the documented cursor contract: each page but the last supplies
+    # the row key the next request must carry.
+    for index, page in enumerate(pages):
+        if (
+            index + 1 < len(pages)
+            and isinstance(page, dict)
+            and isinstance(page.get("result"), dict)
+        ):
+            page["result"].setdefault("lastRowKey", str(index + 2))
 
     def get(path: str, params: dict[str, Any] | None = None) -> Any:
         calls.append((path, dict(params or {})))
-        number = int((params or {}).get("pageNo", 1))
+        cursor = (params or {}).get("last_row_key")
+        number = int(cursor) if cursor else 1
         return pages[min(number, len(pages)) - 1] if pages else None
 
     manager._manager = SimpleNamespace(  # pylint: disable=protected-access
@@ -1109,25 +1155,59 @@ def test_account_status_variants() -> None:
 
 
 @pytest.mark.parametrize(
-    ("response", "expected_more"),
+    ("response", "page_size", "expected"),
     [
-        ({"success": True, "result": [{"id": "one"}], "hasMore": True}, True),
-        ({"success": True, "result": [{"id": "one"}], "hasMore": "false"}, False),
-        ({"success": True, "result": [{"id": "one"}], "total": 3}, True),
-        ({"success": True, "result": [{"id": "one"}], "total": 1}, False),
-        ({"success": True, "result": {"devices": [{"id": "one"}], "total": 3}}, True),
-        ({"success": True, "result": {"devices": [{"id": "one"}], "total": 1}}, False),
-        ({"success": True, "result": [{"id": "one"}]}, True),
-        ({"success": True, "result": []}, False),
+        (
+            {
+                "success": True,
+                "result": [{"id": "one"}],
+                "hasMore": True,
+                "lastRowKey": "2",
+            },
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "hasMore": "false"},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "total": 3, "lastRowKey": "2"},
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "total": 1},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {
+                "success": True,
+                "result": {"devices": [{"id": "one"}], "total": 3, "lastRowKey": "2"},
+            },
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": {"devices": [{"id": "one"}], "total": 1}},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}]},
+            2,
+            ([{"id": "one"}], False, None),
+        ),
+        ({"success": True, "result": []}, 1, ([], False, None)),
     ],
 )
 def test_account_page_reads_explicit_pagination(
-    response: Any, expected_more: bool
+    response: Any, page_size: int, expected: Any
 ) -> None:
     """Explicit flags and totals take precedence over page-size heuristics."""
-    records, more = _account_page(response, 1, 1)
-    assert len(records) == (1 if response["result"] else 0)
-    assert more is expected_more
+    assert _account_page(response, 1, page_size) == expected
 
 
 @pytest.mark.parametrize(
@@ -1138,11 +1218,18 @@ def test_account_page_reads_explicit_pagination(
         {"success": True, "result": "not-a-list"},
         {"success": True, "result": {"other": []}},
         {"success": True, "result": {"devices": "not-a-list"}},
+        {"success": True, "result": [{"id": "one"}], "hasMore": True},
+        {
+            "success": True,
+            "result": {"devices": [], "hasMore": True, "lastRowKey": "2"},
+        },
     ],
 )
-def test_account_page_refuses_unrecognised_shapes(response: Any) -> None:
-    """An unverifiable response can never yield a device candidate."""
-    assert _account_page(response, 1, 100) == ([], False)
+def test_account_page_refuses_unrecognised_or_incomplete_shapes(
+    response: Any,
+) -> None:
+    """An unverifiable or incomplete response can never yield a candidate."""
+    assert _account_page(response, 1, 100) is None
 
 
 def test_account_customer_device_requires_complete_fields() -> None:
@@ -1203,8 +1290,8 @@ async def test_account_wide_lookup_uses_second_page_and_enriches(
     assert credentials.sec_key == _ACCOUNT_SECRET
     assert credentials.ble_unlock_check == MEMBER1_CHECK
     assert calls == [
-        (cloud_module._ACCOUNT_DEVICES_PATH, {"pageNo": 1, "pageSize": 100}),
-        (cloud_module._ACCOUNT_DEVICES_PATH, {"pageNo": 2, "pageSize": 100}),
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100}),
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100, "last_row_key": "2"}),
     ]
     for secret in (_ACCOUNT_KEY, _ACCOUNT_SECRET, MEMBER1_CHECK):
         assert secret not in caplog.text
@@ -1297,7 +1384,28 @@ async def test_account_wide_lookup_refuses_unverifiable_records(
             )
             is None
         )
+    assert manager.account_lookup_failed is True
     assert _ACCOUNT_SECRET not in caplog.text
+
+
+async def test_account_wide_lookup_discards_earlier_match_on_incomplete_page(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A match from an earlier page is not returned after a broken later page."""
+    manager, calls = _account_manager([
+        _account_response([_account_record()], hasMore=True),
+        {"success": False},
+    ])
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert len(calls) == 2
+    assert manager.account_lookup_failed is True
+    assert "invalid or incomplete" in caplog.text
 
 
 async def test_account_wide_lookup_enforces_page_and_record_caps(
@@ -1315,6 +1423,7 @@ async def test_account_wide_lookup_enforces_page_and_record_caps(
             is None
         )
     assert len(calls) == cloud_module._ACCOUNT_MAX_PAGES
+    assert manager.account_lookup_failed is True
     assert "page cap" in caplog.text
     caplog.clear()
 
@@ -1331,6 +1440,7 @@ async def test_account_wide_lookup_enforces_page_and_record_caps(
         is None
     )
     assert len(calls) == cloud_module._ACCOUNT_MAX_PAGES
+    assert manager.account_lookup_failed is False
     assert "page cap" not in caplog.text
 
     manager, calls = _account_manager([
@@ -1347,6 +1457,7 @@ async def test_account_wide_lookup_enforces_page_and_record_caps(
             is None
         )
     assert len(calls) == 1
+    assert manager.account_lookup_failed is True
     assert "record cap" in caplog.text
 
 
@@ -1370,6 +1481,7 @@ async def test_account_wide_lookup_stops_at_deadline(
             is None
         )
     assert not calls
+    assert manager.account_lookup_failed is True
     assert "deadline reached" in caplog.text
 
 
@@ -1396,6 +1508,7 @@ async def test_account_wide_lookup_times_out(
             is None
         )
     assert len(calls) == 0
+    assert manager.account_lookup_failed is True
     assert "timed out" in caplog.text
 
 
@@ -1421,6 +1534,28 @@ async def test_account_wide_lookup_refuses_incomplete_enrichment(
             is None
         )
     assert _ACCOUNT_KEY not in caplog.text
+
+
+async def test_account_wide_lookup_refuses_empty_enriched_metadata(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Successful repository calls with empty maps still refuse credentials."""
+    repository = SimpleNamespace(
+        update_device_specification=lambda device: None,
+        update_device_strategy_info=lambda device: None,
+        update_device_report_type=lambda device: None,
+    )
+    manager, _ = _account_manager(
+        [_account_response([_account_record()])], repository=repository
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert "enrichment was incomplete" in caplog.text
 
 
 async def test_account_wide_lookup_hides_enrichment_errors(
