@@ -82,6 +82,7 @@ from .tuya_ble import (
 )
 
 PROBE_MAX_CANDIDATES = 10
+_CLOUD_REFRESH_FAILED_LOG = "%s: Tuya cloud refresh failed"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -253,11 +254,15 @@ class TuyaBLEConfigFlow(
         )
 
     async def _async_exact_uuid_credentials(
-        self, manager: HASSTuyaBLEDeviceManager, address: str, uuid: str
+        self,
+        manager: HASSTuyaBLEDeviceManager,
+        address: str,
+        uuid: str,
+        product_id: str | None,
     ) -> tuple[TuyaBLEDeviceCredentials | None, bool, bool]:
         """Resolve an exact UUID, marking records owned by another entry."""
         credentials, refresh_failed = await self._async_lookup_credentials(
-            manager, address, uuid
+            manager, address, uuid, product_id
         )
         claimed = credentials is not None and self._device_id_configured(
             credentials.device_id
@@ -313,7 +318,7 @@ class TuyaBLEConfigFlow(
             return None, error
         if advertisement.uuid:
             lookup = await self._async_exact_uuid_credentials(
-                self._manager, address, advertisement.uuid
+                self._manager, address, advertisement.uuid, advertisement.product_id
             )
             credentials, refresh_failed, claimed = lookup
         else:
@@ -386,24 +391,34 @@ class TuyaBLEConfigFlow(
         )
 
     async def _async_lookup_credentials(
-        self, manager: HASSTuyaBLEDeviceManager, address: str, uuid: str
+        self,
+        manager: HASSTuyaBLEDeviceManager,
+        address: str,
+        uuid: str,
+        product_id: str | None = None,
     ) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
         """Look up a decoded identity, forcing one cache refresh on a miss."""
         try:
             credentials = await manager.get_device_credentials_by_uuid(
-                uuid, force_update=self._get_device_info_error
+                uuid,
+                force_update=self._get_device_info_error,
+                product_id=product_id,
             )
             self._abort_if_flow_removed()
             if credentials is None and not self._get_device_info_error:
                 credentials = await manager.get_device_credentials_by_uuid(
-                    uuid, force_update=True
+                    uuid, force_update=True, product_id=product_id
                 )
         except AbortFlow:
             raise
         except Exception:  # pylint: disable=broad-exception-caught
             # A cached candidate may still pass a genuine authenticated read.
             # Do not log SDK exceptions: they can contain cloud credentials.
-            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
+            return None, True
+        if credentials is None and getattr(manager, "account_lookup_failed", False):
+            # A failed account-wide fallback is not proof the device is absent.
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
             return None, True
         return credentials, False
 
@@ -415,7 +430,7 @@ class TuyaBLEConfigFlow(
             await manager.async_refresh()
         except Exception:  # pylint: disable=broad-exception-caught
             # Do not log SDK exceptions: they can contain cloud credentials.
-            _LOGGER.warning("%s: Tuya cloud refresh failed", address)
+            _LOGGER.warning(_CLOUD_REFRESH_FAILED_LOG, address)
             return True
         return False
 

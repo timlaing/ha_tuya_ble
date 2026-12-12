@@ -1,9 +1,12 @@
 """Unit tests for the cloud credential manager and helpers."""
 
+# pylint: disable=too-many-lines,protected-access
+
 from __future__ import annotations
 
 from collections.abc import Callable
 import logging
+import time
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -14,11 +17,15 @@ from homeassistant.exceptions import ConfigEntryNotReady
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.tuya_ble import cloud as cloud_module
 from custom_components.tuya_ble.cloud import (
     _REDACTED_UNLOCK_CHECK,
     TUYA_SHARING_LOGGER,
     HASSTuyaBLEDeviceManager,
     TokenRefreshListener,
+    _account_customer_device,
+    _account_page,
+    _account_status,
     _build_credentials,
     _extract_functions,
     _extract_status_range,
@@ -990,3 +997,648 @@ def test_tuya_sharing_debug_output_is_redacted_for_every_handler() -> None:
     assert len(captured) == 1
     assert MEMBER1_CHECK not in captured[0]
     assert _REDACTED_UNLOCK_CHECK in captured[0]
+
+
+def test_tuya_sharing_debug_output_masks_account_keys() -> None:
+    """The SDK's decrypted response log cannot expose account-wide BLE keys."""
+    sdk_logger = logging.getLogger(TUYA_SHARING_LOGGER)
+    captured: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            """Record the formatted output of this handler."""
+            captured.append(self.format(record))
+
+    handler = _Capture()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    sdk_logger.addHandler(handler)
+    sdk_logger.setLevel(logging.DEBUG)
+    try:
+        sdk_logger.debug(
+            "response ret = %s",
+            {
+                "result": {
+                    "devices": [
+                        {
+                            "localKey": _ACCOUNT_KEY,
+                            "secKey": _ACCOUNT_SECRET,
+                        }
+                    ]
+                }
+            },
+        )
+    finally:
+        sdk_logger.removeHandler(handler)
+    assert len(captured) == 1
+    assert _ACCOUNT_KEY not in captured[0]
+    assert _ACCOUNT_SECRET not in captured[0]
+    assert captured[0].count("<redacted>") == 2
+
+
+_ACCOUNT_UUID = "1234567890abcdef"
+_ACCOUNT_PRODUCT = "hquo4gah"
+_ACCOUNT_CATEGORY = "swtz"
+_ACCOUNT_KEY = "0123456789abcdef"
+_ACCOUNT_SECRET = "account-wide-secret-value"
+_NO_REPOSITORY = object()
+
+
+def _account_record(
+    device_id: str = "new-device-id", **overrides: Any
+) -> dict[str, Any]:
+    """Build a raw account-wide device record with realistic field names."""
+    record: dict[str, Any] = {
+        "id": device_id,
+        "uuid": _ACCOUNT_UUID,
+        "localKey": _ACCOUNT_KEY,
+        "category": _ACCOUNT_CATEGORY,
+        "productId": _ACCOUNT_PRODUCT,
+        "name": "Grill",
+        "productName": "GRILLMEISTER",
+        "status": [
+            {"code": "battery_percentage", "value": 90},
+            {"code": "ble_unlock_check", "value": MEMBER1_CHECK},
+            {"code": 7, "value": "ignored"},
+            "malformed",
+        ],
+    }
+    record.update(overrides)
+    return record
+
+
+def _account_response(records: list[Any], **extra: Any) -> dict[str, Any]:
+    """Wrap records in the account-wide response shape used by the tests."""
+    return {"success": True, "result": {"devices": records, **extra}}
+
+
+def _account_repository() -> Any:
+    """Build the SDK device repository methods the enrichment path uses."""
+
+    def specifications(device: Any) -> None:
+        device.function = {
+            "c": SimpleNamespace(code="c", type="Boolean"),
+            "s": SimpleNamespace(code="s", type="Integer"),
+        }
+
+    def strategy(device: Any) -> None:
+        device.local_strategy = {
+            1: {
+                "status_code": "c",
+                "config_item": {"valueType": "Boolean", "valueDesc": "{}"},
+            },
+            2: {
+                "status_code": "s",
+                "config_item": {"valueType": "Integer", "valueDesc": "{}"},
+            },
+        }
+
+    def report_types(device: Any) -> None:
+        device.status_range = {
+            "s": SimpleNamespace(
+                code="s", type="Integer", values="v", report_type="minux"
+            )
+        }
+
+    return SimpleNamespace(
+        update_device_specification=specifications,
+        update_device_strategy_info=strategy,
+        update_device_report_type=report_types,
+    )
+
+
+def _account_manager(
+    pages: list[Any],
+    *,
+    devices: list[Any] | None = None,
+    repository: Any = _NO_REPOSITORY,
+) -> tuple[Any, list[tuple[str, dict[str, Any]]]]:
+    """Build a cloud manager with a fake authenticated account API."""
+    hass = FakeHass()
+    manager = HASSTuyaBLEDeviceManager(cast(Any, hass), {})
+    calls: list[tuple[str, dict[str, Any]]] = []
+    # Model the documented cursor contract: each page but the last supplies
+    # the row key the next request must carry.
+    for index, page in enumerate(pages):
+        if (
+            index + 1 < len(pages)
+            and isinstance(page, dict)
+            and isinstance(page.get("result"), dict)
+        ):
+            page["result"].setdefault("lastRowKey", str(index + 2))
+
+    def get(path: str, params: dict[str, Any] | None = None) -> Any:
+        calls.append((path, dict(params or {})))
+        cursor = (params or {}).get("last_row_key")
+        number = int(cursor) if cursor else 1
+        return pages[min(number, len(pages)) - 1] if pages else None
+
+    manager._manager = SimpleNamespace(  # pylint: disable=protected-access
+        device_map={device.id: device for device in devices or []},
+        update_device_cache=lambda: None,
+        customer_api=SimpleNamespace(get=get),
+        device_repository=(
+            _account_repository() if repository is _NO_REPOSITORY else repository
+        ),
+    )
+    return manager, calls
+
+
+def test_account_status_variants() -> None:
+    """Only typed status entries become credential status values."""
+    assert _account_status({"a": 1}) == {"a": 1}
+    assert _account_status([
+        {"code": "a", "value": 1},
+        {"code": 7, "value": 2},
+        "malformed",
+    ]) == {"a": 1}
+    assert _account_status(5) == {}
+
+
+@pytest.mark.parametrize(
+    ("response", "page_size", "expected"),
+    [
+        (
+            {
+                "success": True,
+                "result": [{"id": "one"}],
+                "hasMore": True,
+                "lastRowKey": "2",
+            },
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "hasMore": "false"},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "total": 3, "lastRowKey": "2"},
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}], "total": 1},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {
+                "success": True,
+                "result": {"devices": [{"id": "one"}], "total": 3, "lastRowKey": "2"},
+            },
+            1,
+            ([{"id": "one"}], True, "2"),
+        ),
+        (
+            {"success": True, "result": {"devices": [{"id": "one"}], "total": 1}},
+            1,
+            ([{"id": "one"}], False, None),
+        ),
+        (
+            {"success": True, "result": [{"id": "one"}]},
+            2,
+            ([{"id": "one"}], False, None),
+        ),
+        ({"success": True, "result": []}, 1, ([], False, None)),
+    ],
+)
+def test_account_page_reads_explicit_pagination(
+    response: Any, page_size: int, expected: Any
+) -> None:
+    """Explicit flags and totals take precedence over page-size heuristics."""
+    assert _account_page(response, 1, page_size) == expected
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {"success": False, "result": [_account_record()]},
+        {"success": True, "result": "not-a-list"},
+        {"success": True, "result": {"other": []}},
+        {"success": True, "result": {"devices": "not-a-list"}},
+        {"success": True, "result": [{"id": "one"}], "hasMore": True},
+        {
+            "success": True,
+            "result": {"devices": [], "hasMore": True, "lastRowKey": "2"},
+        },
+    ],
+)
+def test_account_page_refuses_unrecognised_or_incomplete_shapes(
+    response: Any,
+) -> None:
+    """An unverifiable or incomplete response can never yield a candidate."""
+    assert _account_page(response, 1, 100) is None
+
+
+def test_account_customer_device_requires_complete_fields() -> None:
+    """Missing IDs or implausible keys refuse rather than fabricate metadata."""
+    assert _account_customer_device({"id": "only-id"}) is None
+    assert _account_customer_device(_account_record(localKey="short")) is None
+    alternate = _account_record(local_key=_ACCOUNT_KEY)
+    alternate.pop("id")
+    alternate["deviceId"] = "alternate-id"
+    device = _account_customer_device(alternate)
+    assert device is not None
+    assert device.id == "alternate-id"
+    assert device.local_key == _ACCOUNT_KEY
+    assert device.status == {
+        "battery_percentage": 90,
+        "ble_unlock_check": MEMBER1_CHECK,
+    }
+
+
+async def test_account_wide_lookup_uses_second_page_and_enriches(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A re-paired device outside the SDK map is found on a later page."""
+    other = _account_record("other-id", uuid="other-uuid", productId="other-product")
+    match = _account_record(
+        deviceId="new-device-id",
+        local_key=_ACCOUNT_KEY,
+        product_id=_ACCOUNT_PRODUCT,
+        product_name="GRILLMEISTER",
+        secKey=_ACCOUNT_SECRET,
+    )
+    manager, calls = _account_manager([
+        _account_response([other], hasMore=True),
+        _account_response([match], hasMore=False),
+    ])
+
+    with caplog.at_level(logging.DEBUG):
+        credentials = await manager.get_device_credentials_by_uuid(
+            _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+        )
+
+    assert credentials is not None
+    assert credentials.device_id == "new-device-id"
+    assert credentials.local_key == _ACCOUNT_KEY
+    assert credentials.category == _ACCOUNT_CATEGORY
+    assert credentials.product_id == _ACCOUNT_PRODUCT
+    assert credentials.functions == [
+        {"code": "c", "dp_id": 1, "type": "Boolean", "values": "{}"},
+        {"code": "s", "dp_id": 2, "type": "Integer", "values": "{}"},
+    ]
+    assert credentials.status_range == [
+        {"code": "s", "dp_id": 2, "type": "Integer", "values": "{}"}
+    ]
+    assert credentials.local_schema is not None
+    assert credentials.local_schema["status_range"] == [
+        {"code": "s", "type": "Integer", "values": "v", "report_type": "minux"}
+    ]
+    assert credentials.sec_key == _ACCOUNT_SECRET
+    assert credentials.ble_unlock_check == MEMBER1_CHECK
+    assert calls == [
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100}),
+        (cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100, "last_row_key": "2"}),
+    ]
+    for secret in (_ACCOUNT_KEY, _ACCOUNT_SECRET, MEMBER1_CHECK):
+        assert secret not in caplog.text
+    assert cloud_module._ACCOUNT_DEVICES_PATH not in caplog.text
+
+
+async def test_account_wide_lookup_refuses_ambiguity(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two distinct IDs with the same UUID are refused across pages."""
+    manager, calls = _account_manager([
+        _account_response([_account_record("first-id")], hasMore=True),
+        _account_response([_account_record("second-id")], hasMore=False),
+    ])
+
+    with (
+        patch("custom_components.tuya_ble.cloud._LOGGER.warning") as warning,
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+
+    assert any(
+        call.args == ("Multiple Tuya cloud devices match UUID %s", _ACCOUNT_UUID)
+        for call in warning.call_args_list
+    )
+    assert len(calls) == 2
+    assert _ACCOUNT_KEY not in caplog.text
+    assert "first-id" not in caplog.text
+    assert "second-id" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("product_id", "category"),
+    [
+        ("other-product", _ACCOUNT_CATEGORY),
+        (_ACCOUNT_PRODUCT, "other-category"),
+    ],
+)
+async def test_account_wide_lookup_requires_product_agreement(
+    product_id: str, category: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A UUID match with a disagreeing product or category is refused."""
+    manager, calls = _account_manager([
+        _account_response([_account_record(productId=product_id, category=category)])
+    ])
+
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+
+    assert len(calls) == 1
+    assert "Retrieved credentials" not in caplog.text
+
+
+async def test_account_wide_lookup_refuses_unverifiable_records(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Malformed records and SDK failures fail closed without leaking text."""
+    manager, _ = _account_manager([
+        _account_response([_account_record(localKey="short")])
+    ])
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert "Malformed account-wide device record" in caplog.text
+
+    def failing_get(path: str, params: dict[str, Any] | None = None) -> Any:
+        raise ValueError(_ACCOUNT_SECRET)
+
+    manager, _ = _account_manager([])
+    manager._manager.customer_api.get = failing_get  # pylint: disable=protected-access
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert manager.account_lookup_failed is True
+    assert _ACCOUNT_SECRET not in caplog.text
+
+
+async def test_account_wide_lookup_discards_earlier_match_on_incomplete_page(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A match from an earlier page is not returned after a broken later page."""
+    manager, calls = _account_manager([
+        _account_response([_account_record()], hasMore=True),
+        {"success": False},
+    ])
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert len(calls) == 2
+    assert manager.account_lookup_failed is True
+    assert "invalid or incomplete" in caplog.text
+
+
+async def test_account_wide_lookup_enforces_page_and_record_caps(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A lookup never scans more than the bounded page set or record count."""
+    manager, calls = _account_manager(
+        [_account_response([_account_record("paged-id")], hasMore=True)] * 8
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                "no-match", product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert len(calls) == cloud_module._ACCOUNT_MAX_PAGES
+    assert manager.account_lookup_failed is True
+    assert "page cap" in caplog.text
+    caplog.clear()
+
+    pages = [
+        _account_response([_account_record("filler")], hasMore=True)
+        for _ in range(cloud_module._ACCOUNT_MAX_PAGES - 1)
+    ]
+    pages.append(_account_response([], hasMore=False))
+    manager, calls = _account_manager(pages)
+    assert (
+        await manager.get_device_credentials_by_uuid(
+            "no-match", product_id=_ACCOUNT_PRODUCT
+        )
+        is None
+    )
+    assert len(calls) == cloud_module._ACCOUNT_MAX_PAGES
+    assert manager.account_lookup_failed is False
+    assert "page cap" not in caplog.text
+
+    manager, calls = _account_manager([
+        _account_response([_account_record(f"id-{index}") for index in range(3)])
+    ])
+    with (
+        patch.object(cloud_module, "_ACCOUNT_MAX_RECORDS", 2),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                "no-match", product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert len(calls) == 1
+    assert manager.account_lookup_failed is True
+    assert "record cap" in caplog.text
+
+
+async def test_account_wide_lookup_stops_at_deadline(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The monotonic deadline stops pagination before the timeout fires."""
+    manager, calls = _account_manager(
+        [_account_response([_account_record()], hasMore=True)] * 3
+    )
+    manager._hass = hass  # pylint: disable=protected-access
+    clock = SimpleNamespace(monotonic=Mock(side_effect=[0.0, 20.0]))
+    with (
+        patch.object(cloud_module, "time", clock),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert not calls
+    assert manager.account_lookup_failed is True
+    assert "deadline reached" in caplog.text
+
+
+async def test_account_wide_lookup_times_out(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A slow account API cannot hold the config flow indefinitely."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    manager._hass = hass  # pylint: disable=protected-access
+
+    def slow_get(path: str, params: dict[str, Any] | None = None) -> Any:
+        time.sleep(0.05)
+        return _account_response([_account_record()])
+
+    manager._manager.customer_api.get = slow_get  # pylint: disable=protected-access
+    with (
+        patch.object(cloud_module, "_ACCOUNT_LOOKUP_TIMEOUT", 0.01),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert len(calls) == 0
+    assert manager.account_lookup_failed is True
+    assert "timed out" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        SimpleNamespace(update_device_specification=lambda device: None),
+        None,
+    ],
+)
+async def test_account_wide_lookup_refuses_incomplete_enrichment(
+    repository: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Credentials are refused unless all repository enrichments succeed."""
+    manager, _ = _account_manager(
+        [_account_response([_account_record()])], repository=repository
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert _ACCOUNT_KEY not in caplog.text
+
+
+async def test_account_wide_lookup_refuses_empty_enriched_metadata(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Successful repository calls with empty maps still refuse credentials."""
+    repository = SimpleNamespace(
+        update_device_specification=lambda device: None,
+        update_device_strategy_info=lambda device: None,
+        update_device_report_type=lambda device: None,
+    )
+    manager, _ = _account_manager(
+        [_account_response([_account_record()])], repository=repository
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert "enrichment was incomplete" in caplog.text
+
+
+async def test_account_wide_lookup_hides_enrichment_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An SDK exception never reaches the logs verbatim."""
+
+    def failing_enrichment(device: Any) -> None:
+        raise RuntimeError(_ACCOUNT_SECRET)
+
+    repository = _account_repository()
+    repository.update_device_specification = failing_enrichment
+    manager, _ = _account_manager(
+        [_account_response([_account_record()])], repository=repository
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert "enrichment failed" in caplog.text
+    assert _ACCOUNT_SECRET not in caplog.text
+
+
+async def test_account_lookup_is_unavailable_or_unguided(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No API, no repository or no known product leaves the miss untouched."""
+    manager, calls = _account_manager([], repository=None)
+    manager._manager.customer_api = None  # pylint: disable=protected-access
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+    assert not calls
+    assert "unavailable" in caplog.text
+
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id="unknown-product"
+            )
+            is None
+        )
+    assert not calls
+    assert "No descriptor category" in caplog.text
+
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
+    assert not calls
+
+
+async def test_home_scoped_matches_bypass_account_lookup() -> None:
+    """The SDK cache still owns exact and ambiguous matches."""
+    device = make_device()
+    manager, calls = _account_manager([], devices=[device])
+    assert await manager.get_cloud_device_by_uuid("uuid") is device
+    assert (
+        await manager.get_cloud_device_by_uuid("uuid", product_id=_ACCOUNT_PRODUCT)
+        is device
+    )
+    assert not calls
+
+    manager, calls = _account_manager(
+        [],
+        devices=[
+            make_device(id="first-id", uuid="uuid"),
+            make_device(id="second-id", uuid="uuid"),
+        ],
+    )
+    with patch("custom_components.tuya_ble.cloud._LOGGER.warning") as warning:
+        assert (
+            await manager.get_cloud_device_by_uuid("uuid", product_id=_ACCOUNT_PRODUCT)
+            is None
+        )
+    warning.assert_called_once_with("Multiple Tuya cloud devices match UUID %s", "uuid")
+    assert not calls
