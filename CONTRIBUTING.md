@@ -212,6 +212,10 @@ The `raw=` field is the payload exactly as the device sent it, so a data point's
 and leading zero bytes are all preserved. That is often what identifies a device that reports a
 `DT_VALUE` as one byte where a guess would have assumed four.
 
+If the device connects but setup fails before any data point arrives, see
+[BLE_HANDSHAKE.md](docs/BLE_HANDSHAKE.md) for the classic handshake variants, what each failure
+stage means, and the evidence (debug log, app-side HCI snoop) to collect.
+
 Review the log before sharing it. The integration never logs credentials, but Home Assistant's
 surrounding log may contain unrelated entries, so trim to the lines you need. See the README for
 the full list of what is safe to share.

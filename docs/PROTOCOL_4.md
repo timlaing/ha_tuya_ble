@@ -10,6 +10,10 @@ not from observed traffic alone, and are implemented strictly: a frame that does
 not match is logged and dropped, not guessed at. The one exception is key
 derivation, noted below.
 
+Classic A201 (protocol 2/3) handshake variants, the meaning of each failure
+stage, and the evidence to collect when a device drops during the handshake are
+covered in [BLE_HANDSHAKE.md](BLE_HANDSHAKE.md).
+
 Protocol 4 supports datapoint reports and acknowledged control writes (`0x0027`).
 Setup automatically verifies connection compatibility before creating a new v4
 entry. This does not claim support for every firmware or encryption scheme.
