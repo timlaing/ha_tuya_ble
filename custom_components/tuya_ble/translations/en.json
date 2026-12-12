@@ -553,6 +553,9 @@
       "humidity": {
         "name": "Humidity"
       },
+      "illuminance": {
+        "name": "Illuminance"
+      },
       "irrigation_schedule_zone1": {
         "name": "Schedule 1"
       },
