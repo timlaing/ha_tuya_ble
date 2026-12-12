@@ -727,6 +727,19 @@ def test_nonzero_result_sets_exception() -> None:
         future.result()
 
 
+async def test_resolve_expected_response_clears_command_code() -> None:
+    """A resolved response does not leave its command code registered."""
+    h = ProtocolHarness()
+    future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    h.device._input_expected_responses[1] = future
+    h.device._input_expected_codes[1] = TuyaBLECode.FUN_SENDER_DEVICE_INFO
+
+    h.device._resolve_expected_response(1, 0)
+
+    assert future.result() == 0
+    assert not h.device._input_expected_codes
+
+
 def test_valid_packet_with_extra_crc_data() -> None:
     """Valid CRC on extra-length data should not raise."""
     h = ProtocolHarness()
@@ -1045,6 +1058,31 @@ async def test_cancel_pending_responses_skips_settled_future() -> None:
     assert not dev._input_expected_responses
     assert settled.result() == 1
     assert pending.done()
+
+
+async def test_cancel_pending_responses_logs_command_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The cancellation log names the command whose response was dropped."""
+    dev = make_device(manager=FakeBLEManager(make_credentials()))
+    tracked: asyncio.Future[int] = asyncio.Future()
+    untracked: asyncio.Future[int] = asyncio.Future()
+    dev._input_expected_responses[1] = tracked
+    dev._input_expected_codes[1] = TuyaBLECode.FUN_SENDER_DEVICE_INFO
+    dev._input_expected_responses[2] = untracked
+
+    with caplog.at_level(logging.DEBUG):
+        dev._cancel_pending_responses()
+
+    assert (
+        "Cancelled pending response for packet #1 (FUN_SENDER_DEVICE_INFO)"
+        in caplog.text
+    )
+    assert "Cancelled pending response for packet #2 (unknown)" in caplog.text
+    assert not dev._input_expected_responses
+    assert not dev._input_expected_codes
+    assert tracked.done()
+    assert untracked.done()
 
 
 async def test_cancel_pending_responses_reports_connection_lost() -> None:

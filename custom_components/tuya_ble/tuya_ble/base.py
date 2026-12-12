@@ -643,13 +643,20 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         TuyaBLEDeviceError that callers already handle, without a message that
         claims the device returned an error code.
         """
-        pending = list(self._input_expected_responses.items())
+        pending = [
+            (seq_num, future, self._input_expected_codes.get(seq_num))
+            for seq_num, future in self._input_expected_responses.items()
+        ]
         self._input_expected_responses.clear()
-        for seq_num, future in pending:
+        self._input_expected_codes.clear()
+        for seq_num, future, code in pending:
             if not future.done():
                 future.set_exception(TuyaBLEConnectionLostError())
             _LOGGER.debug(
-                "%s: Cancelled pending response for packet #%s", self.address, seq_num
+                "%s: Cancelled pending response for packet #%s (%s)",
+                self.address,
+                seq_num,
+                code.name if code is not None else "unknown",
             )
 
     async def _ensure_connected(self) -> None:

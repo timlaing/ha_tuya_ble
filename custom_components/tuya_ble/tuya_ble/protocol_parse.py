@@ -548,6 +548,7 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
         if response_to == 0:
             return
         future = self._input_expected_responses.pop(response_to, None)
+        self._input_expected_codes.pop(response_to, None)
         # A waiter that timed out or was cancelled may still be awaiting its
         # cleanup; a late response to it must not break the parser.
         if future is None or future.done():
