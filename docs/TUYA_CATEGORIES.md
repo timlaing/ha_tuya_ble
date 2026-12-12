@@ -26,6 +26,7 @@ is how most of the categories below got their first device.
 | `ggq`     | Irrigator                                  |                                                                                                                                                                                                                     |
 | `jtmspro` | Residential lock pro                       | Residential lock **PRO**. Its entity layout is identical to `ms`.                                                                                                                                                   |
 | `wsdcg`   | Temperature and humidity sensor            |                                                                                                                                                                                                                     |
+| `ldcg`    | Luminance sensor                           |                                                                                                                                                                                                                     |
 | `cl`      | Curtain                                    | Curtain **motors**. `_category_cl.yaml` supplies the default `cover` entity. Curtain robots are a different code — see [gotchas](#gotchas).                                                                         |
 | `kg`      | Switch                                     | Officially **Switch**. Fingerbot Plus is sold under it, which is why the [README table](../README.md#supported-device-categories) groups `kg` with `szjqr`. See [gotchas](#gotchas).                                |
 | `dcq`     | Laser cat toy (undocumented)               | Petoneer Smart Dot. Not in Tuya's published category list; the code comes from the device's cloud record.                                                                                                           |
@@ -134,7 +135,7 @@ list. Categories absent from that list (`ccjqr`, `dcb`, `dcq`, `gcj`, `qt`, `slj
 | `ks`          | Tower fan (undocumented)                                           |           |
 | `kt`          | Air conditioner                                                    |           |
 | `ktkzq`       | Air conditioner controller                                         |           |
-| `ldcg`        | Luminance sensor                                                   |           |
+| `ldcg`        | Luminance sensor                                                   |     ✓     |
 | `liliao`      | Physiotherapy product                                              |           |
 | `lyj`         | Drying rack                                                        |           |
 | `mal`         | Alarm host                                                         |           |

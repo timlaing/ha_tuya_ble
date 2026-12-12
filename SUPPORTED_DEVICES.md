@@ -37,6 +37,10 @@ Programming (series of actions) is implemented for Fingerbot Plus. Exposed entit
 - **Luminea Home Control ZX-7662** (product_id `2u2pufry`, advertised as TH05): temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), and a disabled-by-default °C/°F select (DP 9) that the temperature sensor follows. DP layout from the device's cloud schema; verified on two devices. DPs 23 and 24 stay unmapped because the schema has no metadata for them.
 - **Temperature Humidity Sensor** (product_id `ccqhvfjx`): temperature (DP 1, tenths of a degree), humidity (DP 2) and battery (DP 4), from the reporter's BLE debug logs. DPs 9, 23 and 24 stay unmapped because their meaning is unconfirmed.
 
+## Luminance sensors (category_id `ldcg`)
+
+- **Brightness Thermometer (BLE Version)** (product_id `nbb3feq2`): illuminance (DP 2, lx), temperature (DP 6, tenths of a degree), humidity (DP 7, tenths of a percent) and battery (DP 4). DP layout from the device's cloud schema; verified on a real device. DP 9 (brightness sensitivity, a 10–100 lx setting) stays unmapped.
+
 ## CO2 sensors (category_id `co2bj`)
 
 - CO2 Detector (product_id `59s19z5m`): bitmap alarm switches.

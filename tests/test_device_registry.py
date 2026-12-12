@@ -1453,3 +1453,27 @@ def test_sensor_report_options_invalid_raises(
     """Gating and throttling options must be well-formed numbers."""
     with pytest.raises(DeviceRegistryError, match=message):
         _load_product(DeviceRegistry(), {"sensor": [{"dp_id": 3, **raw}]})
+
+
+def test_ldcg_brightness_thermometer_maps_the_reported_data_points() -> None:
+    """The ``ldcg`` Brightness Thermometer reports lux, temperature and humidity.
+
+    The device's cloud schema names ``bright_value`` (DP 2, lux, scale 0),
+    ``battery_percentage`` (DP 4), ``temp_current`` (DP 6, scale 1) and
+    ``humidity_value`` (DP 7, scale 1). The bare DP ids are kept as legacy
+    keys so an entity created by a hand-written descriptor is adopted.
+    """
+    product = get_registry().get("ldcg", "nbb3feq2")
+    assert product is not None
+    assert product.manufacturer == "Tuya"
+    assert product.device_name == "Brightness Thermometer"
+    by_key = {
+        desc.translation_key: (desc.dp_id, desc.coefficient, desc.legacy_keys)
+        for desc in product.get("sensor")
+    }
+    assert by_key == {
+        "illuminance": (2, 1.0, ["2"]),
+        "temperature": (6, 10.0, ["6"]),
+        "humidity": (7, 10.0, ["7"]),
+        "battery": (4, 1.0, None),
+    }
