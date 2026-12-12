@@ -518,8 +518,10 @@
         "state": {
           "high": "High",
           "low": "[%key:component::binary_sensor::entity_component::battery::state::on%]",
+          "medium": "Medium",
           "middle": "Medium",
-          "normal": "[%key:component::binary_sensor::entity_component::battery::state::off%]"
+          "normal": "[%key:component::binary_sensor::entity_component::battery::state::off%]",
+          "poweroff": "Power off"
         }
       },
       "carbon_dioxide": {

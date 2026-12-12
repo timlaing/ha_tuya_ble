@@ -1,0 +1,123 @@
+# Issue 296: the Pulido P13 reports category jtmspro while ms_kdq0tdbz.yaml
+# describes a different category report for the same product id. Leave that
+# descriptor untouched and add this one for the reported identity.
+#
+# Evidence: the cleaned cloud schema (local_strategy/status_range) in the
+# issue gives the wire types, ranges and function/status access below. There
+# was no BLE report or captured unlock payload, so no actuator command is
+# exposed: DP 47 is status-only, and RAW DPs 61/71/73 carry secret key/check
+# data rather than a verified command. They are marked sensitive for redaction
+# and deliberately left unmapped. A lock entity would have to write a data
+# point the schema marks status-only, so none is created.
+category: jtmspro
+product_id: kdq0tdbz
+device_name: Smart Lock
+model_name: kdq0tdbz
+manufacturer: Pulido
+sensitive_dp_ids: [61, 71, 73]
+entities:
+  lock: []
+  binary_sensor:
+    - dp_id: 18
+      translation_key: open_inside
+      name: Open from inside
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 9
+      translation_key: battery_state
+      device_class: enum
+      entity_category: diagnostic
+      options: [high, medium, low, poweroff]
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 13
+      translation_key: unlock_password
+      icon: mdi:keyboard-outline
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 15
+      translation_key: unlock_card
+      icon: mdi:nfc-variant
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 19
+      translation_key: unlock_ble
+      icon: mdi:bluetooth
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      entity_category: diagnostic
+      options:
+        - wrong_finger
+        - wrong_password
+        - wrong_card
+        - wrong_face
+        - tongue_bad
+        - too_hot
+        - unclosed_time
+        - tongue_not_out
+        - pry
+        - key_in
+        - low_battery
+        - power_off
+        - shock
+        - defense
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      entity_category: diagnostic
+      options: [open, closed]
+    - dp_id: 55
+      translation_key: unlock_temporary
+      icon: mdi:lock-clock
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+    - dp_id: 63
+      translation_key: unlock_voice_remote
+      icon: mdi:microphone
+      entity_category: diagnostic
+      suggested_display_precision: 0
+      enabled_by_default: false
+  switch:
+    - dp_id: 32
+      translation_key: reverse_lock
+      name: Reverse lock
+      entity_category: config
+    - dp_id: 33
+      translation_key: automatic_lock
+      entity_category: config
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      entity_category: config
+      options: [mute, low, normal, high]
+      dp_type: 4
+    - dp_id: 89
+      translation_key: autolock_delay_level
+      name: Auto-lock delay level
+      entity_category: config
+      options: [inactive, 4s, 6s, 8s, 10s, 12s]
+      dp_type: 4

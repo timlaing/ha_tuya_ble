@@ -69,7 +69,7 @@ doorbell event; other lock doorbell mappings await device evidence.
 - Unnamed lock (product_id `bvclwu9b`). Lock/unlock on DP 47 from the `_category_ms.yaml` default, plus battery, door status and lock alarm status.
 - Bluetooth Cabinet Lock (`gumrixyt`, experimental, #220, #263). The firmware's numbered cloud schema has no DP 40 or 47: battery on DP 8, low-battery alarm on DP 21, the automatic-lock setting on DP 33, and the passwordless key pair on DP 60/61. Commands activate a one-time key on DP60 and wait for a fresh successful reply before sending DP61 separately. Replies carry no request identifier, so a delayed reply for the same member cannot be told apart from the current one; replies left by an abandoned attempt are drained before the next sequence. Unlocking physically released the reporter's cabinet latch with this sequence; the latch automatically returns to the locked position. Open uses the same unlock sequence. Hardware validation covers one device. The lock state stays unknown because no bolt report is known. DP 60/61 values are redacted. The device does not answer status requests, so on-demand status polling is not recommended.
 - TenixLox KB150A (product_id `0binhnjg`). Lock/unlock on DP 47, plus battery, alarm events and the lock motor-state switch.
-- Pulido P13 (product_id `kdq0tdbz`). Lock/unlock on DP 47, plus alarm events and the lock motor-state switch.
+- Pulido P13 (product_id `kdq0tdbz`, when reported as category `ms`). Lock/unlock on DP 47, plus alarm events and the lock motor-state switch. Units reporting `jtmspro` use the separate descriptor below.
 
 Additional products:
 
@@ -97,6 +97,7 @@ New descriptors (see [DP evidence](docs/PRIMARY_LOCKS.md)):
 - **Smart Lock C-014S** (`djrqe0q6`, also sold as LOOCK A04 TUYA): DP46 lock / empty-RAW DP71 unlock, DP47 state, battery, alarm, last-used user IDs, automatic-lock switch, auto-lock delay (3–600 s), volume and verification mode, and a DP24 doorbell event.
 - **Drawer Lock CTL20** (`tkbdvrzr`): timestamped DP71 unlock button only; no reliable lock-state DP. Other CTL20H-like mappings need this product's redacted schema before they can be added.
 - **Drawer Lock** (`ahz7wpy9`, #257): battery, DP47 motor state, DP40 door status (unknown/open/closed) and last-used Bluetooth/remote-phone user IDs (disabled by default). DP71 `ble_unlock_check` is marked sensitive but no unlock command is exposed: the BLE handshake has not completed and no unlock payload was captured.
+- **Pulido P13** (`kdq0tdbz`, #296): for units reporting `jtmspro` rather than `ms`. Battery state, DP47 motor state and DP40 door status, the 14-value lock alarm, last-used fingerprint/password/card/Bluetooth/temporary/remote-phone/remote-voice IDs (disabled by default), and the verified volume, reverse-lock, automatic-lock and auto-lock-delay settings. No lock or unlock command is exposed: DP47 is status-only, the RAW key/check DPs 61/71/73 are marked sensitive, and no BLE report or unlock payload was captured.
 
 Timestamped unlock needs the cloud `ble_unlock_check` captured during initial setup;
 an older entry can refresh it through **Refresh the lock unlock check** in the

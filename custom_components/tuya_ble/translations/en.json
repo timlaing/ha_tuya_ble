@@ -538,8 +538,10 @@
         "state": {
           "high": "High",
           "low": "Low",
+          "medium": "Medium",
           "middle": "Medium",
-          "normal": "Normal"
+          "normal": "Normal",
+          "poweroff": "Power off"
         }
       },
       "carbon_dioxide": {
