@@ -450,3 +450,17 @@ async def test_without_settable_options_every_option_is_written(
     datapoint = device.datapoints[3]
     assert datapoint is not None
     assert datapoint.value == 2
+
+
+def test_aok_am25a_select_mappings(hass: HomeAssistant) -> None:
+    """The A-OK AM25A exposes motor direction and running mode selects."""
+    device, _, _ = build_context(hass)
+    device.initialize_with_credentials(
+        make_credentials(category="cl", product_id="dmpnppa5")
+    )
+    mappings = select.get_mapping_by_device(device)
+    assert [(m.dp_id, m.description.options) for m in mappings] == [
+        (5, ["forward", "back"]),
+        (103, ["continuous", "micro_adjust"]),
+    ]
+    assert all(m.dp_type == TuyaBLEDataPointType.DT_ENUM for m in mappings)
