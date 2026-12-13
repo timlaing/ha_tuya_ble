@@ -36,6 +36,7 @@ from .datapoints import (
     TuyaBLEDataPointUpdate,
 )
 from .exceptions import (
+    BLE_CONNECTION_EXCEPTIONS,
     BLEAK_EXCEPTIONS,
     TuyaBLEDataFormatError,
     TuyaBLEDeviceError,
@@ -66,6 +67,7 @@ class TuyaBLEProtocolSendMixin:
     _auth_key: bytes | None
     _expected_disconnect: bool
     _is_paired: bool
+    _implicit_session: bool = False
     _is_bound: bool
     _device_info_protocol: int | None
     _device_info_bound: bool | None
@@ -124,6 +126,11 @@ class TuyaBLEProtocolSendMixin:
     def _is_ready(self) -> bool:
         """Return whether the link is connected and paired."""
         return False
+
+    @property
+    def status_requested_on_connect(self) -> bool:
+        """Return whether the handshake itself requests a complete DP report."""
+        return self._implicit_session
 
     async def _discard_client(self, client: Any) -> None:
         """Close `client` behind the connection cleanup barrier."""
@@ -435,8 +442,19 @@ class TuyaBLEProtocolSendMixin:
         # close under a command, and stays open for the idle delay after it.
         self._note_activity()
         try:
+            was_ready = self._is_ready()
             await self._ensure_connected()
             if self._expected_disconnect:  # noqa: S2583
+                return
+            if self._implicit_session and (
+                code == TuyaBLECode.FUN_SENDER_PAIR
+                or (code == TuyaBLECode.FUN_SENDER_DEVICE_STATUS and not was_ready)
+            ):
+                _LOGGER.debug(
+                    "%s: Skipping %s after successful status handshake",
+                    self.address,
+                    code.name,
+                )
                 return
             client = self._client
             sent = await self._send_packet_while_connected(
@@ -447,8 +465,26 @@ class TuyaBLEProtocolSendMixin:
                 # instead of retrying a command whose outcome is unknown.
                 await self._recover_session(client)
                 raise TuyaBLEResponseTimeoutError(code.name)
+            if self._implicit_session and code == TuyaBLECode.FUN_SENDER_DPS_V4:
+                await self._refresh_after_write(client)
         finally:
             self._note_activity()
+
+    async def _refresh_after_write(self, client: Any) -> None:
+        """Read the accepted value on the same link without replaying the write."""
+        if (
+            self._client is not client
+            or self._expected_disconnect
+            or not self._is_ready()
+        ):
+            return
+        try:
+            # These bulbs ACK the write without pushing the new light state.
+            await self._send_packet_while_connected(
+                TuyaBLECode.FUN_SENDER_DEVICE_STATUS, b"", 0, False
+            )
+        except BLE_CONNECTION_EXCEPTIONS:
+            _LOGGER.debug("%s: Post-write refresh failed", self.address)
 
     async def _send_response(
         self,

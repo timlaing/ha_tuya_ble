@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.climate.const import HVACMode
 from homeassistant.components.event import EventDeviceClass
@@ -27,6 +27,9 @@ import yaml
 from . import device_descriptors
 from .const import DOMAIN
 from .device_descriptors.handlers import resolve_handler
+
+if TYPE_CHECKING:
+    from .tuya_ble import TuyaBLEDeviceCredentials
 
 _DEVICES_DIR = Path(device_descriptors.__file__).parent
 _SKIPPED_FILES = {"_schema.yaml"}
@@ -134,6 +137,7 @@ class DeviceEntities:
     entities: dict[str, list[EntityDescriptor]] = field(default_factory=dict)
     category_defaults: dict[str, list[EntityDescriptor]] = field(default_factory=dict)
     sensitive_dp_ids: frozenset[int] = frozenset()
+    status_handshake: bool = False
 
     def get(self, platform: str) -> list[EntityDescriptor]:
         """Return descriptors for a platform, falling back to category defaults."""
@@ -663,6 +667,7 @@ class DeviceRegistry:
             },
             category_defaults=self._category_defaults.get(category, {}),
             sensitive_dp_ids=frozenset(data.get("sensitive_dp_ids") or ()),
+            status_handshake=data.get("status_handshake", False),
         )
         self._products[(category, product_id)] = device_entities
 
@@ -698,6 +703,11 @@ def _validate_descriptor(data: dict[str, Any]) -> None:
         raise DeviceRegistryError(
             f"Device descriptor for {data.get('product_id')!r} missing 'category'"
         )
+    if not isinstance(data.get("status_handshake", False), bool):
+        raise DeviceRegistryError(
+            f"Device descriptor for {data.get('product_id')!r} "
+            "'status_handshake' must be a boolean"
+        )
     sensitive_dp_ids = data.get("sensitive_dp_ids")
     if sensitive_dp_ids is not None and (
         not isinstance(sensitive_dp_ids, list)
@@ -732,6 +742,17 @@ def _parse_yaml(path: Path) -> dict[str, Any]:
 def get_registry() -> DeviceRegistry:
     """Return the lazily-loaded, cached device registry."""
     return DeviceRegistry.load()
+
+
+def with_descriptor_handshake(
+    credentials: TuyaBLEDeviceCredentials,
+) -> TuyaBLEDeviceCredentials:
+    """Apply the product's handshake policy without mutating cached credentials."""
+    product = get_registry().get(credentials.category, credentials.product_id)
+    enabled = product is not None and product.status_handshake
+    if enabled == credentials.status_handshake:
+        return credentials
+    return replace(credentials, status_handshake=enabled)
 
 
 async def async_setup_registry(hass: HomeAssistant) -> DeviceRegistry:

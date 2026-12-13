@@ -245,14 +245,15 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if newly_linked:
                 _LOGGER.debug("%s: Connected on demand", self.device.address)
                 # The status request that opened this link is still in flight.
-                if self._status_task is None or self._status_task.done():
-                    self._async_request_status()
+                if not self.device.status_requested_on_connect:
+                    self._ensure_status_request()
                 self.async_update_listeners()
             return
         if self._disconnected:
             self._disconnected = False
             _LOGGER.debug("%s: Connected", self.device.address)
-            self._async_request_status()
+            if not self.device.status_requested_on_connect:
+                self._async_request_status()
             self.async_update_listeners()
 
     @callback

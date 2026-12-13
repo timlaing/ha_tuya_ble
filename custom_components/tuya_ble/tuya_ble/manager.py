@@ -42,6 +42,8 @@ class TuyaBLEDeviceCredentials:
     # The advertised protocol version the profile was verified against.
     # Runtime needs it to rebuild the same handshake without an advertisement.
     protocol_version: int | None = None
+    # Loaded from the product descriptor for setup and each runtime session.
+    status_handshake: bool = False
 
     @property
     def login_sec_key(self) -> str | None:

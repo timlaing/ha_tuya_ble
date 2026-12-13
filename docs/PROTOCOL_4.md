@@ -1,6 +1,6 @@
 # Tuya BLE protocol 4 connection and datapoint reports
 
-<!-- cspell:ignore Raykube frankhommers -->
+<!-- cspell:ignore Raykube frankhommers dxkj ZNXGY -->
 
 [BLE_ADVERTISEMENT_DECODING.md](BLE_ADVERTISEMENT_DECODING.md) covers how an
 FD50 advertisement identifies a protocol-4 device. This page covers what happens
@@ -218,6 +218,26 @@ device-info reply. The pair request keeps the classic 44-byte frame: TuyaOpen's
 pair handler compares only the leading 16-byte UUID. Framing, reports and writes
 are unchanged. A reply with any other security flag is logged at debug level
 with the flag it carried, so an unsupported scheme (for example activation key 11) is identifiable.
+
+### Status handshake
+
+The SMS-ZNXGY-025 (`dj/xk5dxkj9rp1vu3xk`) disconnects on PAIR even though
+DEVICE_INFO succeeds. The [tuyable bulb client](https://github.com/funinkina/tuyable/blob/713b3784b4a66b1462d2c0f0264c747aac194506/bulb.py#L163-L172)
+documents the same behaviour on another bulb.
+
+Set `status_handshake: true` only for products tested with this exchange.
+The device must report protocol 4.8, a bound account and Security V2 supported
+and enabled over FD50. The integration uses the usual Security V2 keys.
+
+1. Send DEVICE_INFO (`0x0000`, flag 14) and derive the session key.
+2. Send STATUS (`0x0003`, flag 15) immediately. Require a successful
+   response for this request before allowing writes. Setup also requires
+   a report with a mapped datapoint.
+3. After a confirmed write, request status on the same connection. The
+   acknowledgement alone does not contain the new light state.
+
+The normal PAIR exchange still applies to other products. A timeout or a
+disconnect never selects this handshake.
 
 ### Supported and enabled
 
