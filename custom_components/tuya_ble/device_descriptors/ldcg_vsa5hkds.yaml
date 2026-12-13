@@ -1,0 +1,15 @@
+category: ldcg
+product_id: vsa5hkds
+# Ultrasonic tank level sensor that sits on top of the tank. Tuya files it under the luminance
+# category and reuses the `bright_value` code for its only data point: the distance from the
+# sensor down to the liquid surface, in millimetres. Verified on a real device.
+device_name: RV Tank Sensor Monitor
+model_name: RV Tank Sensor Monitor
+entities:
+  sensor:
+    - dp_id: 2
+      translation_key: distance_to_liquid
+      legacy_keys: [liquid_depth]
+      device_class: distance
+      unit: mm
+      state_class: measurement

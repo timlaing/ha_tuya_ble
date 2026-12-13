@@ -41,6 +41,8 @@ Programming (series of actions) is implemented for Fingerbot Plus. Exposed entit
 
 - **Brightness Thermometer (BLE Version)** (product_id `nbb3feq2`): illuminance (DP 2, lx), temperature (DP 6, tenths of a degree), humidity (DP 7, tenths of a percent) and battery (DP 4). DP layout from the device's cloud schema; verified on a real device. DP 9 (brightness sensitivity, a 10–100 lx setting) stays unmapped.
 
+- **RV Tank Sensor Monitor** (product_id `vsa5hkds`): an ultrasonic tank level sensor that Tuya files under this category. Distance from the sensor to the liquid surface (DP 2, mm; the cloud schema names it `bright_value`, range 0-4000). It is the only data point the device reports; verified on a real device.
+
 ## CO2 sensors (category_id `co2bj`)
 
 - CO2 Detector (product_id `59s19z5m`): bitmap alarm switches.
