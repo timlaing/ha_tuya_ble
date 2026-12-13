@@ -450,7 +450,11 @@ class TuyaBLEProtocolSendMixin:
                 code == TuyaBLECode.FUN_SENDER_PAIR
                 or (code == TuyaBLECode.FUN_SENDER_DEVICE_STATUS and not was_ready)
             ):
-                # The handshake already queried status and verified its reply.
+                _LOGGER.debug(
+                    "%s: Skipping %s after successful status handshake",
+                    self.address,
+                    code.name,
+                )
                 return
             client = self._client
             sent = await self._send_packet_while_connected(

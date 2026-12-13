@@ -704,7 +704,10 @@ def _validate_descriptor(data: dict[str, Any]) -> None:
             f"Device descriptor for {data.get('product_id')!r} missing 'category'"
         )
     if not isinstance(data.get("status_handshake", False), bool):
-        raise DeviceRegistryError("'status_handshake' must be a boolean")
+        raise DeviceRegistryError(
+            f"Device descriptor for {data.get('product_id')!r} "
+            "'status_handshake' must be a boolean"
+        )
     sensitive_dp_ids = data.get("sensitive_dp_ids")
     if sensitive_dp_ids is not None and (
         not isinstance(sensitive_dp_ids, list)
