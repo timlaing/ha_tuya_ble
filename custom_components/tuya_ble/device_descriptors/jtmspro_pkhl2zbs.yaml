@@ -1,0 +1,106 @@
+# Issue 306 cloud schema only: the BLE handshake has not completed on this
+# model, so there is no report, unlock capture or physical test.
+# DP8 residual_electricity VALUE 0..100, %, status only.
+# DP11 anti_lock_outside BOOL, status only.
+# DP12/16/19/62 unlock_fingerprint/unlock_key/unlock_ble/unlock_phone_remote
+#   VALUE 0..999, user-id diagnostics, disabled by default.
+# DP21 alarm_lock ENUM, the 4 schema values, status only.
+# DP22 hijack BOOL, tamper diagnostic.
+# DP31 beep_volume ENUM, 2 schema values; DP32 reverse_lock BOOL. Exposed as
+#   config settings only: the schema list gives no function/status access mode,
+#   and neither is a lock actuator command.
+# DP40 closed_opened ENUM, 3 schema values, status only.
+# DP46 manual_lock BOOL, status only.
+# DP47 lock_motor_state BOOL, status only; no locked polarity is evidenced.
+# DP18 open_inside BOOL is left unmapped until its polarity is confirmed.
+# DP20 lock_record, DP69 record, DP70 check_code_set, DP71 ble_unlock_check and
+#   DP73 remote_pd_setkey_check RAW payloads carry records, codes or key/check
+#   data: they are marked sensitive for redaction and deliberately unmapped.
+#   No validated unlock command was captured, so no lock or unlock entity is
+#   exposed.
+# Function-only DPs 1/2/3/54/61 are omitted: their payloads are unknown.
+category: jtmspro
+product_id: pkhl2zbs
+device_name: KNOB LOCK
+model_name: pkhl2zbs
+manufacturer: KLLOQUE
+sensitive_dp_ids: [20, 69, 70, 71, 73]
+entities:
+  lock: []
+  binary_sensor:
+    - dp_id: 11
+      translation_key: anti_lock_outside
+      name: Anti-lock outside
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 22
+      translation_key: hijack
+      device_class: tamper
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 46
+      translation_key: manual_lock
+      name: Manual lock
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 16
+      translation_key: unlock_key
+      name: Unlock key
+      icon: mdi:key-outline
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 19
+      translation_key: unlock_ble
+      icon: mdi:bluetooth
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options: [wrong_finger, wrong_password, low_battery, power_off]
+      entity_category: diagnostic
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      options: [unknown, open, closed]
+      entity_category: diagnostic
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      icon: mdi:volume-high
+      options: [mute, normal]
+      entity_category: config
+      dp_type: 4
+  switch:
+    - dp_id: 32
+      translation_key: reverse_lock
+      name: Reverse lock
+      entity_category: config
+      dp_type: 1
