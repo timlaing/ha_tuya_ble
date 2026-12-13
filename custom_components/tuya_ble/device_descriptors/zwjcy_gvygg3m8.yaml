@@ -39,3 +39,4 @@ entities:
       entity_category: diagnostic
 device_name: Smartlife Plant Sensor SGS01
 model_name: gvygg3m8
+security_mode: classic

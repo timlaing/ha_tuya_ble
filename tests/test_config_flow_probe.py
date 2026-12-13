@@ -29,6 +29,7 @@ from custom_components.tuya_ble.cloud import (
 from custom_components.tuya_ble.config_flow import (
     PROBE_MAX_CANDIDATES,
     TuyaBLEConfigFlow,
+    _forced_classic_login,
 )
 from custom_components.tuya_ble.config_flow_state import probe_state as _probe_state
 from custom_components.tuya_ble.const import (
@@ -1544,3 +1545,11 @@ async def test_unknown_cloud_failure_reason_falls_back(
         result, error = await _setup(flow, discovery)
     assert result is None
     assert error == "device_not_registered"
+
+
+def test_forced_classic_login_follows_descriptor() -> None:
+    """Only products marked as legacy in their descriptor force classic."""
+    assert _forced_classic_login("jtmspro", "y2yaegze") is True
+    assert _forced_classic_login("jtmspro", "dappsdq4") is False
+    assert _forced_classic_login(None, "y2yaegze") is False
+    assert _forced_classic_login("jtmspro", "unknown") is False

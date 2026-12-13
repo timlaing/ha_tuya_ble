@@ -47,7 +47,11 @@ def is_valid_sec_key(sec_key: str) -> bool:
 
 
 def security_modes(
-    supported: bool, enabled: bool, sec_key: str | None
+    supported: bool,
+    enabled: bool,
+    sec_key: str | None,
+    *,
+    legacy_login: bool = False,
 ) -> list[SecurityMode]:
     """Return the login channels to verify, most likely first.
 
@@ -59,6 +63,10 @@ def security_modes(
     ``sec_key``, or without the "supported" bit, only the classic login is
     possible: setup stores the key only for devices announcing support.
     """
+    if legacy_login:
+        # Some firmware advertises Security V2 but ignores the v2-encrypted
+        # device-info request; only the classic login is tried for them.
+        return [SecurityMode.CLASSIC]
     if sec_key is None or not supported:
         return [SecurityMode.CLASSIC]
     if enabled:

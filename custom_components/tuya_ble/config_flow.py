@@ -73,6 +73,7 @@ from .const import (
 from .device_registry import (
     async_setup_registry,
     get_mapped_dp_ids,
+    get_registry,
     with_descriptor_handshake,
 )
 from .tuya_ble import (
@@ -89,6 +90,15 @@ from .tuya_ble import (
     async_probe_authenticated_status,
     decode_tuya_ble_advertisement,
 )
+
+
+def _forced_classic_login(category: str | None, product_id: str | None) -> bool:
+    """Return whether the product descriptor forces the classic login."""
+    if not category or not product_id:
+        return False
+    device = get_registry().get(category, product_id)
+    return device is not None and device.security_mode is SecurityMode.CLASSIC
+
 
 PROBE_MAX_CANDIDATES = 10
 _CLOUD_REFRESH_FAILED_LOG = "%s: Tuya cloud refresh failed"
@@ -816,6 +826,9 @@ class TuyaBLEConfigFlow(
                     discovery_info.advertisement,
                     with_descriptor_handshake(replace(credentials, uuid=uuid)),
                     expected,
+                    legacy_login=_forced_classic_login(
+                        credentials.category, credentials.product_id
+                    ),
                 )
                 if verified is not None:
                     self._verified_profile = verified.connection_profile
@@ -888,6 +901,9 @@ class TuyaBLEConfigFlow(
                 with_descriptor_handshake(credentials),
                 get_mapped_dp_ids(credentials.category, credentials.product_id),
                 stages=stages,
+                legacy_login=_forced_classic_login(
+                    credentials.category, credentials.product_id
+                ),
             )
             self._abort_if_flow_removed()
             if verified is not None:

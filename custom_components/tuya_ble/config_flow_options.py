@@ -28,12 +28,14 @@ from .config_flow_manual import PASSWORD_SELECTOR, validate_key_pair
 from .config_flow_qr import UNKNOWN_ERROR, _QRCodeLoginMixin
 from .const import (
     CONF_BLE_UNLOCK_CHECK,
+    CONF_CATEGORY,
     CONF_CLOUD_UUID,
     CONF_DEVICE_ID,
     CONF_ENDPOINT,
     CONF_IDLE_DISCONNECT_DELAY,
     CONF_KEEP_CONNECTION,
     CONF_LOCAL_KEY,
+    CONF_PRODUCT_ID,
     CONF_SEC_KEY,
     CONF_SECURITY_MODE,
     CONF_STATUS_POLL_INTERVAL,
@@ -51,6 +53,7 @@ from .const import (
     TUYA_RESPONSE_CODE,
     TUYA_RESPONSE_MSG,
 )
+from .device_registry import get_registry
 from .tuya_ble import (
     SecurityMode,
     TuyaBLEAdvertisementInfo,
@@ -333,7 +336,9 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         if sec_key is not None:
             data[CONF_SEC_KEY] = sec_key
             if (mode := entry.data.get(CONF_SECURITY_MODE)) is not None:
-                data[CONF_SECURITY_MODE] = self._allowed_login(mode, sec_key, record)
+                data[CONF_SECURITY_MODE] = self._allowed_login(
+                    mode, sec_key, record, legacy_login=self._legacy_login(entry)
+                )
         self.hass.config_entries.async_update_entry(entry, data=data)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         _LOGGER.debug(
@@ -344,8 +349,26 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         return self.async_create_entry(title="", data=dict(entry.options))
 
     @staticmethod
-    def _allowed_login(mode: str, sec_key: str, record: SecurityRecord | None) -> str:
-        """Keep the saved login unless the advertisement now rules it out."""
+    def _legacy_login(entry: ConfigEntry) -> bool:
+        """Return whether the entry's product descriptor forces classic."""
+        category = entry.data.get(CONF_CATEGORY)
+        product_id = entry.data.get(CONF_PRODUCT_ID)
+        if not isinstance(category, str) or not isinstance(product_id, str):
+            return False
+        device = get_registry().get(category, product_id)
+        return device is not None and device.security_mode is SecurityMode.CLASSIC
+
+    @staticmethod
+    def _allowed_login(
+        mode: str,
+        sec_key: str,
+        record: SecurityRecord | None,
+        *,
+        legacy_login: bool = False,
+    ) -> str:
+        """Keep the saved login unless the advertisement or product rules it out."""
+        if legacy_login:
+            return SecurityMode.CLASSIC.value
         if record is None:
             return mode
         allowed = security_modes(

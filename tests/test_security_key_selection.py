@@ -25,9 +25,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tuya_ble import _build_credentials_from_entry
+from custom_components.tuya_ble.config_flow_options import TuyaBLEOptionsFlow
 from custom_components.tuya_ble.const import (
+    CONF_CATEGORY,
     CONF_CONNECTION_PROFILE,
     CONF_LOCAL_KEY,
+    CONF_PRODUCT_ID,
     CONF_SEC_KEY,
     CONF_SECURITY_MODE,
     DOMAIN,
@@ -239,6 +242,33 @@ def test_security_modes_follow_the_advertised_state(
 ) -> None:
     """Only switched-on firmware skips the classic login."""
     assert security_modes(supported, enabled, sec_key) == expected
+
+
+def test_legacy_login_forces_the_classic_channel() -> None:
+    """A product that ignores the v2 key is limited to the classic login."""
+    assert security_modes(True, True, SEC_KEY, legacy_login=True) == [
+        SecurityMode.CLASSIC
+    ]
+
+
+def test_options_legacy_login_follows_the_descriptor() -> None:
+    """Only a marked product forces classic in the options flow."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_CATEGORY: "jtmspro", CONF_PRODUCT_ID: "y2yaegze"},
+    )
+    unknown = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_CATEGORY: "jtmspro", CONF_PRODUCT_ID: "dappsdq4"},
+    )
+    incomplete = MockConfigEntry(domain=DOMAIN, data={CONF_CATEGORY: 1})
+    assert TuyaBLEOptionsFlow._legacy_login(legacy) is True
+    assert TuyaBLEOptionsFlow._legacy_login(unknown) is False
+    assert TuyaBLEOptionsFlow._legacy_login(incomplete) is False
+    assert (
+        TuyaBLEOptionsFlow._allowed_login("v2", SEC_KEY, None, legacy_login=True)
+        == "classic"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -611,3 +641,27 @@ async def test_reconfigure_never_saves_a_login_for_replaced_keys(
     assert entry.data[CONF_SECURITY_MODE] == "classic"
     assert entry.data[CONF_CONNECTION_PROFILE] == "v4_20"
     reload_entry.assert_awaited_once_with(entry.entry_id)
+
+
+async def test_key_replacement_forces_classic_for_legacy_product(
+    hass: HomeAssistant,
+) -> None:
+    """A legacy product never keeps the v2 login after key replacement."""
+    flow, entry = options_flow(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            CONF_CATEGORY: "jtmspro",
+            CONF_PRODUCT_ID: "y2yaegze",
+            CONF_SECURITY_MODE: "v2",
+        },
+    )
+    result, _ = await replace_keys(
+        hass,
+        flow,
+        {CONF_LOCAL_KEY: NEW_LOCAL_KEY, CONF_SEC_KEY: NEW_SEC_KEY},
+        ENABLED,
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.data[CONF_SECURITY_MODE] == "classic"

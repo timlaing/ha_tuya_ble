@@ -6,3 +6,4 @@ model_name: Athenas
 manufacturer: Primebras
 entities:
   lock: []
+security_mode: classic

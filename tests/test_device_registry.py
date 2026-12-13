@@ -21,6 +21,7 @@ from custom_components.tuya_ble.device_registry import (
     get_registry,
 )
 from custom_components.tuya_ble.devices import get_product_info_by_ids
+from custom_components.tuya_ble.tuya_ble import SecurityMode
 from custom_components.tuya_ble.util import resolve_unit
 
 
@@ -1505,3 +1506,29 @@ def test_ldcg_rv_tank_sensor_maps_distance_to_liquid() -> None:
         ["liquid_depth"],
     )
     assert (desc.device_class, desc.unit) == ("distance", "mm")
+
+
+def test_product_security_mode_is_loaded() -> None:
+    """A descriptor can force the classic login channel."""
+    registry = DeviceRegistry()
+    registry._load_product({
+        "category": "ms",
+        "product_id": "foo",
+        "security_mode": "classic",
+        "entities": {},
+    })
+    device = registry.get("ms", "foo")
+    assert device is not None
+    assert device.security_mode is SecurityMode.CLASSIC
+
+
+def test_product_security_mode_rejects_unknown_value() -> None:
+    """Only the known login channels are accepted."""
+    registry = DeviceRegistry()
+    with pytest.raises(DeviceRegistryError):
+        registry._load_product({
+            "category": "ms",
+            "product_id": "foo",
+            "security_mode": "legacy",
+            "entities": {},
+        })

@@ -12,3 +12,4 @@ entities:
       dp_type: 0
       handlers:
         write: lock.command.press_timestamped_unlock
+security_mode: classic

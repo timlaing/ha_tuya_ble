@@ -27,6 +27,7 @@ import yaml
 from . import device_descriptors
 from .const import DOMAIN
 from .device_descriptors.handlers import resolve_handler
+from .tuya_ble import SecurityMode
 
 if TYPE_CHECKING:
     from .tuya_ble import TuyaBLEDeviceCredentials
@@ -134,6 +135,9 @@ class DeviceEntities:
     model_name: str | None = None
     device_name: str | None = None
     manufacturer: str | None = None
+    # Forced login channel for products whose firmware ignores the
+    # Security V2 key even though it advertises V2 support.
+    security_mode: SecurityMode | None = None
     entities: dict[str, list[EntityDescriptor]] = field(default_factory=dict)
     category_defaults: dict[str, list[EntityDescriptor]] = field(default_factory=dict)
     sensitive_dp_ids: frozenset[int] = frozenset()
@@ -661,6 +665,11 @@ class DeviceRegistry:
             model_name=data.get("model_name"),
             device_name=data.get("device_name"),
             manufacturer=data.get("manufacturer"),
+            security_mode=(
+                SecurityMode(data["security_mode"])
+                if data.get("security_mode") is not None
+                else None
+            ),
             entities={
                 platform: [_parse_entity(platform, e) for e in es]
                 for platform, es in entities.items()
@@ -716,6 +725,15 @@ def _validate_descriptor(data: dict[str, Any]) -> None:
         raise DeviceRegistryError(
             f"Device descriptor for {data.get('product_id')!r} "
             "'sensitive_dp_ids' must be a list of data point ids"
+        )
+    security_mode = data.get("security_mode")
+    if security_mode is not None and security_mode not in tuple(
+        mode.value for mode in SecurityMode
+    ):
+        raise DeviceRegistryError(
+            f"Device descriptor for {data.get('product_id')!r} "
+            f"'security_mode' must be one of "
+            f"{[mode.value for mode in SecurityMode]}, got {security_mode!r}"
         )
     for name_field in ("model_name", "device_name", "manufacturer"):
         if data.get(name_field) is not None and not isinstance(
