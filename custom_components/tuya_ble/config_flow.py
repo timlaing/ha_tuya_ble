@@ -540,16 +540,19 @@ class TuyaBLEConfigFlow(
                 return result
             error = "device_verification_expired"
         elif error == "device_not_registered":
-            cloud_error = None
-            if self._manager is not None:
-                cloud_error_reason = getattr(self._manager, "last_cloud_error", None)
-                if isinstance(cloud_error_reason, str):
-                    cloud_error = _CLOUD_ERROR_KEYS.get(cloud_error_reason)
+            cloud_error = self._cloud_setup_error()
             if cloud_error is not None:
                 error = cloud_error
             elif self._probe_refresh_failed:
                 error = "cloud_refresh_failed"
         return await self._async_probe_failed(discovery, advertisement, error)
+
+    def _cloud_setup_error(self) -> str | None:
+        """Map the manager's last cloud failure reason to a setup error key."""
+        reason = getattr(self._manager, "last_cloud_error", None)
+        if not isinstance(reason, str):
+            return None
+        return _CLOUD_ERROR_KEYS.get(reason)
 
     async def _async_probe_failed(
         self,

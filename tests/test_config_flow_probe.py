@@ -1525,3 +1525,22 @@ async def test_cloud_failure_reason_is_reported(
         result, error = await _setup(flow, discovery)
     assert result is None
     assert error == expected
+
+
+async def test_unknown_cloud_failure_reason_falls_back(
+    hass: HomeAssistant,
+) -> None:
+    """An unrecognised cloud reason keeps the generic not-registered error."""
+    flow, discovery = _flow(hass, [])
+    manager = flow._manager
+    assert manager is not None
+    cast(Any, manager).last_cloud_error = "unrecognised_reason"
+    with patch.object(
+        manager,
+        "get_device_credentials_by_uuid",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_not_registered"
