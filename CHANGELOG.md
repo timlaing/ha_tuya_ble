@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning].
 
 - **BLE 14W Light Bulb CCT (`dj` / `gf4cztzx`, #321)**: on/off (DP 1), brightness (DP 3, 10–1000) and colour temperature (DP 4, 0–1000) from the product's cloud `local_strategy` DP IDs (not the `dj` default DPs 20–24, which this bulb ignores); work mode (DP 2) driven internally, no RGB; scene/countdown/do-not-disturb DPs not exposed. Thanks to @ingo916 for the descriptor and tests.
 - **A-OK AM25A Roller Blind Motor (`cl` / `dmpnppa5`, #322)**: open/close/stop and target/current position (DPs 1–3, enum state report) as a shade, battery (DP 13), motor direction (DP 5) and running mode (DP 103, continuous/micro adjust) selects, from ha-tuya-ble/ha_tuya_ble#371. Pairing needs the legacy key derivation tracked in #311.
+- **Smart Toilet Seat (`mt` / `axcgw2ox`)** (#323): power, deodorization, night light, economy mode and automatic lid switches, seat and water temperature level selects, and seat and water temperature sensors, via new `mt` category defaults. Ported from ha-tuya-ble/ha_tuya_ble#364.
 
 ## [2.13.0] - 2026-12-12
 
