@@ -48,6 +48,7 @@ class FakeHass:
 
     def __init__(self) -> None:
         self.executed: list[Any] = []
+        self.data: dict[str, Any] = {}
 
     async def async_add_executor_job(self, func: Callable[..., Any], *args: Any) -> Any:
         """Record the function and run it synchronously."""
@@ -1400,6 +1401,127 @@ async def test_account_wide_lookup_requires_product_agreement(
     assert "Retrieved credentials" not in caplog.text
 
 
+async def test_account_wide_lookup_by_uuid_without_product(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A bound device that hides its product ID is still found by exact UUID."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+
+    with caplog.at_level(logging.DEBUG):
+        credentials = await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID)
+
+    assert credentials is not None
+    assert credentials.device_id == "new-device-id"
+    assert credentials.local_key == _ACCOUNT_KEY
+    assert calls == [(cloud_module._ACCOUNT_DEVICES_PATH, {"size": 100})]
+    assert (
+        "No product ID advertised, matching account-wide device list by UUID"
+        in caplog.text
+    )
+    assert (
+        f"Account-wide device {_ACCOUNT_PRODUCT}/{_ACCOUNT_CATEGORY} matched UUID"
+        in caplog.text
+    )
+    assert _ACCOUNT_KEY not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("product_id", "category"),
+    [
+        ("unknown-product", _ACCOUNT_CATEGORY),
+        (_ACCOUNT_PRODUCT, "unknown-category"),
+        (None, _ACCOUNT_CATEGORY),
+        (_ACCOUNT_PRODUCT, None),
+    ],
+)
+async def test_account_wide_lookup_by_uuid_requires_descriptor(
+    product_id: str | None,
+    category: str | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without a product hint only records naming a known descriptor qualify."""
+    manager, calls = _account_manager([
+        _account_response([_account_record(productId=product_id, category=category)])
+    ])
+
+    with caplog.at_level(logging.DEBUG):
+        assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
+
+    assert len(calls) == 1
+    assert "No product ID advertised" in caplog.text
+    assert "Retrieved credentials" not in caplog.text
+    # A completed scan with no qualifying record is a clean miss.
+    assert manager.account_lookup_failed is False
+
+
+async def test_account_wide_lookup_by_uuid_sets_up_registry_first() -> None:
+    """UUID-only matching warms the registry cache off the event loop."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    setup = AsyncMock()
+    with patch.object(cloud_module, "async_setup_registry", setup):
+        credentials = await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID)
+
+    assert credentials is not None
+    setup.assert_awaited_once_with(manager._hass)  # pylint: disable=protected-access
+    assert len(calls) == 1
+
+
+async def test_account_wide_lookup_by_uuid_reports_registry_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed cold registry read is a failed lookup, not a clean miss."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    setup = AsyncMock(side_effect=OSError(_ACCOUNT_SECRET))
+    with (
+        patch.object(cloud_module, "async_setup_registry", setup),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
+
+    setup.assert_awaited_once_with(manager._hass)  # pylint: disable=protected-access
+    assert manager.account_lookup_failed is True
+    assert not calls
+    assert "Account-wide device lookup failed" in caplog.text
+    assert _ACCOUNT_SECRET not in caplog.text
+
+
+async def test_account_wide_lookup_with_product_ignores_other_descriptor(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An advertised product ID still governs matching, not the record's own."""
+    manager, calls = _account_manager([
+        _account_response([_account_record(productId="iv13iqhf")])
+    ])
+
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await manager.get_device_credentials_by_uuid(
+                _ACCOUNT_UUID, product_id=_ACCOUNT_PRODUCT
+            )
+            is None
+        )
+
+    assert len(calls) == 1
+    assert "No product ID advertised" not in caplog.text
+
+
+async def test_account_wide_lookup_by_uuid_reports_api_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed UUID-only account lookup is still reported to the config flow."""
+    manager, _ = _account_manager([])
+
+    def failing_get(path: str, params: dict[str, Any] | None = None) -> Any:
+        raise ValueError(_ACCOUNT_SECRET)
+
+    manager._manager.customer_api.get = failing_get  # pylint: disable=protected-access
+    with caplog.at_level(logging.DEBUG):
+        assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
+
+    assert manager.account_lookup_failed is True
+    assert _ACCOUNT_SECRET not in caplog.text
+
+
 async def test_account_wide_lookup_refuses_unverifiable_records(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1558,16 +1680,20 @@ async def test_account_wide_lookup_times_out(
 
 
 @pytest.mark.parametrize(
-    "repository",
+    ("repository", "lookup_failed"),
     [
-        SimpleNamespace(update_device_specification=lambda device: None),
-        None,
+        (SimpleNamespace(update_device_specification=lambda device: None), True),
+        (None, False),
     ],
 )
 async def test_account_wide_lookup_refuses_incomplete_enrichment(
-    repository: Any, caplog: pytest.LogCaptureFixture
+    repository: Any, lookup_failed: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Credentials are refused unless all repository enrichments succeed."""
+    """Credentials are refused unless all enrichments succeed.
+
+    A matched device whose enrichment fails is a failed lookup; a missing
+    repository leaves the miss untouched, as an unavailable lookup does.
+    """
     manager, _ = _account_manager(
         [_account_response([_account_record()])], repository=repository
     )
@@ -1578,6 +1704,7 @@ async def test_account_wide_lookup_refuses_incomplete_enrichment(
             )
             is None
         )
+    assert manager.account_lookup_failed is lookup_failed
     assert _ACCOUNT_KEY not in caplog.text
 
 
@@ -1601,6 +1728,7 @@ async def test_account_wide_lookup_refuses_empty_enriched_metadata(
             is None
         )
     assert "enrichment was incomplete" in caplog.text
+    assert manager.account_lookup_failed is True
 
 
 async def test_account_wide_lookup_hides_enrichment_errors(
@@ -1624,6 +1752,7 @@ async def test_account_wide_lookup_hides_enrichment_errors(
             is None
         )
     assert "enrichment failed" in caplog.text
+    assert manager.account_lookup_failed is True
     assert _ACCOUNT_SECRET not in caplog.text
 
 
@@ -1655,11 +1784,17 @@ async def test_account_lookup_is_unavailable_or_unguided(
     assert not calls
     assert "No descriptor category" in caplog.text
 
-    manager, calls = _account_manager([_account_response([_account_record()])])
+    manager, calls = _account_manager([
+        _account_response([
+            _account_record(productId="unknown-product", category="unknown-category")
+        ])
+    ])
     caplog.clear()
     with caplog.at_level(logging.DEBUG):
         assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
-    assert not calls
+    assert len(calls) == 1
+    assert "No product ID advertised" in caplog.text
+    assert "Retrieved credentials" not in caplog.text
 
 
 async def test_home_scoped_matches_bypass_account_lookup() -> None:
