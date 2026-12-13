@@ -292,4 +292,4 @@ reference, including every category this integration does not use, is in
 
 ## Smart toilets (category_id `mt`)
 
-- **Smart Toilet Seat** (product_id `axcgw2ox`): power (DP 1), deodorization (DP 6), night light (DP 8), economy mode (DP 10) and automatic lid (DP 11, config) switches, seat (DP 111) and water (DP 113) temperature level selects, and seat (DP 25) / water (DP 17) temperature sensors. From ha-tuya-ble/ha_tuya_ble#364; the `mt` mapping applies to any `mt` product. Pairing needs the legacy key derivation tracked in #311.
+- **Smart Toilet Seat** (product_id `axcgw2ox`): power (DP 1), deodorization (DP 6), night light (DP 8), economy mode (DP 10) and automatic lid (DP 11, config) switches, seat (DP 111) and water (DP 113) temperature level selects, and seat (DP 25) / water (DP 17) temperature sensors. From ha-tuya-ble/ha_tuya_ble#364; registered `mt` products inherit these defaults unless they override them. Pairing needs the legacy key derivation tracked in #311.
