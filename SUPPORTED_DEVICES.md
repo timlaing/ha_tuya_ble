@@ -295,3 +295,7 @@ reference, including every category this integration does not use, is in
 ## Smart toilets (category_id `mt`)
 
 - **Smart Toilet Seat** (product_id `axcgw2ox`): power (DP 1), deodorization (DP 6), night light (DP 8), economy mode (DP 10) and automatic lid (DP 11, config) switches, seat (DP 111) and water (DP 113) temperature level selects, and seat (DP 25) / water (DP 17) temperature sensors. From ha-tuya-ble/ha_tuya_ble#364; registered `mt` products inherit these defaults unless they override them. Uses legacy key derivation (#311) — this product only, not the category defaults.
+
+## Sockets (category_ids `cz`, `pc`, `tdq`)
+
+- **Smart plug with energy metering** (any product id in these categories): the outlet switch is built from the writable `switch`/`switch_1` data point the device itself declares in its cloud specification, together with at least one metering data point (`cur_power`, `cur_voltage`, `cur_current` or `add_ele`) that identifies it as a socket. Only the primary switch of a power strip is exposed. No metering entities: the tested sockets declare metering data points but do not report them over Bluetooth. The last switch state is restored after a restart. From ha-tuya-ble/ha_tuya_ble#365.
