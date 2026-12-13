@@ -24,7 +24,7 @@ from .const import (
     DOMAIN,
     TUYA_CLIENT_ID,
 )
-from .device_registry import get_registry
+from .device_registry import async_setup_registry, get_registry
 from .tuya_ble import TuyaBLEDeviceCredentials, is_valid_ble_unlock_check
 
 _LOGGER = logging.getLogger(__name__)
@@ -525,6 +525,10 @@ class HASSTuyaBLEDeviceManager:
             _LOGGER.debug(
                 "No product ID advertised, matching account-wide device list by UUID"
             )
+            # UUID-only matching resolves each record's own product against
+            # the descriptor registry during the scan; warm its cache off the
+            # event loop first so a cold registry cannot block on YAML I/O.
+            await async_setup_registry(self._hass)
         else:
             categories = await self._hass.async_add_executor_job(
                 _categories_for_product_id, product_id
@@ -564,6 +568,9 @@ class HASSTuyaBLEDeviceManager:
             _LOGGER.debug("Malformed account-wide device record")
             return None
         if not await self._async_enrich_account_device(device, repository):
+            # The account did hold this device, so the miss is a failed
+            # lookup rather than proof of absence; let callers retry.
+            self._account_lookup_failed = True
             return None
         return device
 

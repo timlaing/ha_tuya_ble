@@ -48,6 +48,7 @@ class FakeHass:
 
     def __init__(self) -> None:
         self.executed: list[Any] = []
+        self.data: dict[str, Any] = {}
 
     async def async_add_executor_job(self, func: Callable[..., Any], *args: Any) -> Any:
         """Record the function and run it synchronously."""
@@ -1449,6 +1450,20 @@ async def test_account_wide_lookup_by_uuid_requires_descriptor(
     assert len(calls) == 1
     assert "No product ID advertised" in caplog.text
     assert "Retrieved credentials" not in caplog.text
+    # A completed scan with no qualifying record is a clean miss.
+    assert manager.account_lookup_failed is False
+
+
+async def test_account_wide_lookup_by_uuid_sets_up_registry_first() -> None:
+    """UUID-only matching warms the registry cache off the event loop."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    setup = AsyncMock()
+    with patch.object(cloud_module, "async_setup_registry", setup):
+        credentials = await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID)
+
+    assert credentials is not None
+    setup.assert_awaited_once_with(manager._hass)  # pylint: disable=protected-access
+    assert len(calls) == 1
 
 
 async def test_account_wide_lookup_with_product_ignores_other_descriptor(
@@ -1646,16 +1661,20 @@ async def test_account_wide_lookup_times_out(
 
 
 @pytest.mark.parametrize(
-    "repository",
+    ("repository", "lookup_failed"),
     [
-        SimpleNamespace(update_device_specification=lambda device: None),
-        None,
+        (SimpleNamespace(update_device_specification=lambda device: None), True),
+        (None, False),
     ],
 )
 async def test_account_wide_lookup_refuses_incomplete_enrichment(
-    repository: Any, caplog: pytest.LogCaptureFixture
+    repository: Any, lookup_failed: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Credentials are refused unless all repository enrichments succeed."""
+    """Credentials are refused unless all enrichments succeed.
+
+    A matched device whose enrichment fails is a failed lookup; a missing
+    repository leaves the miss untouched, as an unavailable lookup does.
+    """
     manager, _ = _account_manager(
         [_account_response([_account_record()])], repository=repository
     )
@@ -1666,6 +1685,7 @@ async def test_account_wide_lookup_refuses_incomplete_enrichment(
             )
             is None
         )
+    assert manager.account_lookup_failed is lookup_failed
     assert _ACCOUNT_KEY not in caplog.text
 
 
@@ -1689,6 +1709,7 @@ async def test_account_wide_lookup_refuses_empty_enriched_metadata(
             is None
         )
     assert "enrichment was incomplete" in caplog.text
+    assert manager.account_lookup_failed is True
 
 
 async def test_account_wide_lookup_hides_enrichment_errors(
@@ -1712,6 +1733,7 @@ async def test_account_wide_lookup_hides_enrichment_errors(
             is None
         )
     assert "enrichment failed" in caplog.text
+    assert manager.account_lookup_failed is True
     assert _ACCOUNT_SECRET not in caplog.text
 
 
