@@ -65,7 +65,11 @@ from .const import (
     TUYA_RESPONSE_CODE,
     TUYA_RESPONSE_MSG,
 )
-from .device_registry import async_setup_registry, get_mapped_dp_ids
+from .device_registry import (
+    async_setup_registry,
+    get_mapped_dp_ids,
+    with_descriptor_handshake,
+)
 from .tuya_ble import (
     SERVICE_UUID_V4,
     SERVICE_UUIDS,
@@ -787,7 +791,7 @@ class TuyaBLEConfigFlow(
                 verified = await async_detect_v4_credentials(
                     discovery_info.device,
                     discovery_info.advertisement,
-                    replace(credentials, uuid=uuid),
+                    with_descriptor_handshake(replace(credentials, uuid=uuid)),
                     expected,
                 )
                 if verified is not None:
@@ -858,7 +862,7 @@ class TuyaBLEConfigFlow(
             verified = await async_detect_v4_credentials(
                 discovery.device,
                 discovery.advertisement,
-                credentials,
+                with_descriptor_handshake(credentials),
                 get_mapped_dp_ids(credentials.category, credentials.product_id),
                 stages=stages,
             )

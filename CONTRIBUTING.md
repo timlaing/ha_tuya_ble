@@ -52,6 +52,7 @@ model_name: 16wgjvck
 | `model_name`       | No       | Model identifier (used as the model fallback in the device registry)                                                         |
 | `manufacturer`     | No       | Brand shown on the device in Home Assistant                                                                                  |
 | `sensitive_dp_ids` | No       | Data points whose values carry credentials (e.g. a lock's DP 71 unlock command): never logged, and withheld from diagnostics |
+| `status_handshake` | No       | Use [encrypted status verification](docs/PROTOCOL_4.md#status-handshake) for a tested FD50 4.8 product (default false)       |
 
 #### Entity fields (common)
 

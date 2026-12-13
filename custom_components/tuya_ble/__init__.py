@@ -41,7 +41,7 @@ from .const import (
     DEFAULT_STATUS_POLL_INTERVAL,
     DOMAIN,
 )
-from .device_registry import async_setup_registry
+from .device_registry import async_setup_registry, with_descriptor_handshake
 from .devices import TuyaBLECoordinator, TuyaBLEData, get_device_product_info
 from .entity import evict_legacy_suffix_cache
 from .tuya_ble import (
@@ -193,7 +193,9 @@ def _remove_retired_fingerbot_touch_entities(
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Tuya BLE from a config entry."""
     address: str = entry.data[CONF_ADDRESS].upper()
-    credentials = _build_credentials_from_entry(entry)
+    # Load the descriptors off the event loop before resolving the handshake.
+    await async_setup_registry(hass)
+    credentials = with_descriptor_handshake(_build_credentials_from_entry(entry))
 
     # Never wait on a BLE scan here. Everything needed to build the entity tree
     # (category, product id, device id) comes from the stored credentials, so an
@@ -220,11 +222,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return None
 
     device.set_advertisement_provider(_async_latest_advertisement)
-
-    # Load the YAML descriptor registry in the executor before the first
-    # synchronous lookup below, and before forwarding to the platforms, whose
-    # modules build their mappings from the registry at import time.
-    await async_setup_registry(hass)
 
     # An unknown product is not an error: it still loads, it just gets no
     # entities, since there is no descriptor to build them from. It is still

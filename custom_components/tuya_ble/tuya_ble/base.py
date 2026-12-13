@@ -743,12 +743,19 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
 
     async def _configure_client(self) -> bool:
         """Subscribe to notifications and complete the BLE handshake."""
-        return (
+        if not (
             await self._try_start_notifications()
             and await self._try_send_device_info()
             and self._may_pair()
-            and await self._try_send_pairing()
+        ):
+            return False
+        if not self._implicit_session:
+            return await self._try_send_pairing()
+        # Require a correlated, successful session-key STATUS before any write.
+        self._is_paired = await self._try_send_handshake_request(
+            TuyaBLECode.FUN_SENDER_DEVICE_STATUS, bytes, "session status"
         )
+        return self._is_paired
 
     async def _connect_with_retries(self) -> None:
         """Bound handshake cycles; the connector already retries each connection."""
