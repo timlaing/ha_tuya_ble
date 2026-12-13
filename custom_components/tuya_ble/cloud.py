@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.util import dt as dt_util
 from tuya_sharing import CustomerDevice, Manager, SharingTokenListener
+from tuya_sharing.exceptions import ApiRequestException
 
 from .const import (
     CONF_BLE_UNLOCK_CHECK,
@@ -45,6 +46,29 @@ _ACCOUNT_TOTAL_KEYS = ("total", "totalCount", "total_count")
 _ACCOUNT_CURSOR_KEYS = ("last_row_key", "lastRowKey")
 
 TUYA_SHARING_LOGGER = "tuya_sharing"
+
+# Tuya API codes for a project that cannot serve the request.
+TUYA_API_PERMISSION_DENIED_CODE = "60009001"
+TUYA_API_SUBSCRIPTION_EXPIRED_CODE = "28841002"
+
+# Why the last credential lookup failed, reported by the config flow instead of
+# the generic "device not registered" message.
+CLOUD_ERROR_PERMISSION_DENIED = "permission_denied"
+CLOUD_ERROR_NO_DEVICES = "no_devices"
+CLOUD_ERROR_SYNC_FAILED = "sync_failed"
+
+
+def _classify_cloud_error(error_code: str | None) -> str:
+    """Return the reason for a failed Tuya cloud request."""
+    code = str(error_code) if error_code is not None else ""
+    if code in (
+        TUYA_API_PERMISSION_DENIED_CODE,
+        TUYA_API_SUBSCRIPTION_EXPIRED_CODE,
+    ):
+        return CLOUD_ERROR_PERMISSION_DENIED
+    return CLOUD_ERROR_SYNC_FAILED
+
+
 _REDACTED = "<redacted>"
 _REDACTED_UNLOCK_CHECK = _REDACTED
 # The decrypted cloud response can carry the check in two shapes: as a field
@@ -428,11 +452,17 @@ class HASSTuyaBLEDeviceManager:
         self._data = data
         self._manager: Manager | None = None
         self._account_lookup_failed = False
+        self._last_cloud_error: str | None = None
 
     @property
     def account_lookup_failed(self) -> bool:
         """Whether the last UUID lookup failed while consulting the account."""
         return self._account_lookup_failed
+
+    @property
+    def last_cloud_error(self) -> str | None:
+        """Return why the last cloud request failed, or None if it worked."""
+        return self._last_cloud_error
 
     async def initialize(self) -> None:
         """Create tuya_sharing.Manager from stored token info."""
@@ -447,11 +477,32 @@ class HASSTuyaBLEDeviceManager:
             listener=TokenRefreshListener(self._hass, self._data),
         )
 
-        await self._hass.async_add_executor_job(self._manager.update_device_cache)
+        await self._async_reload_device_cache()
         _LOGGER.debug(
             "Tuya BLE manager initialized, found %d devices",
             len(self._manager.device_map),
         )
+
+    async def _async_reload_device_cache(self) -> None:
+        """Reload the SDK device list, recording why it failed if it did."""
+        assert self._manager is not None
+        self._last_cloud_error = None
+        try:
+            await self._hass.async_add_executor_job(self._manager.update_device_cache)
+        except ApiRequestException as err:
+            self._last_cloud_error = _classify_cloud_error(err.error_code)
+            _LOGGER.warning(
+                "Tuya cloud device list request failed (code=%s): %s",
+                err.error_code,
+                err.error_message,
+            )
+            return
+        if not self._manager.device_map:
+            self._last_cloud_error = CLOUD_ERROR_NO_DEVICES
+            _LOGGER.warning(
+                "Tuya cloud returned no devices for this account; no device "
+                "can be matched until the app account is linked"
+            )
 
     async def get_cloud_device_by_uuid(
         self,
@@ -670,7 +721,7 @@ class HASSTuyaBLEDeviceManager:
         if self._manager is None:
             await self.initialize()
             return
-        await self._hass.async_add_executor_job(self._manager.update_device_cache)
+        await self._async_reload_device_cache()
 
     async def get_probe_candidates(
         self,

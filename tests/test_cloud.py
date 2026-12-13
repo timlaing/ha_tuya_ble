@@ -301,7 +301,7 @@ async def test_get_device_credentials_by_uuid_lazy_init() -> None:
     mgr = HASSTuyaBLEDeviceManager(hass, {})  # type: ignore[arg-type]
     fake_manager = MagicMock()
     fake_manager.update_device_cache = MagicMock()
-    fake_manager.device_map = {}
+    fake_manager.device_map = {"other": SimpleNamespace(uuid="other-uuid")}
     with (
         patch("custom_components.tuya_ble.cloud.Manager", return_value=fake_manager),
         patch("custom_components.tuya_ble.cloud._LOGGER.warning") as warning,

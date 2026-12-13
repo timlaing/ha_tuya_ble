@@ -14,10 +14,15 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tuya_sharing.exceptions import ApiRequestException
 
 from custom_components.tuya_ble.cloud import (
+    CLOUD_ERROR_NO_DEVICES,
+    CLOUD_ERROR_PERMISSION_DENIED,
+    CLOUD_ERROR_SYNC_FAILED,
     HASSTuyaBLEDeviceManager,
     _build_credentials,
+    _classify_cloud_error,
 )
 from custom_components.tuya_ble.const import CONF_DEVICE_ID, DOMAIN
 from custom_components.tuya_ble.tuya_ble import ProbeOutcome
@@ -131,7 +136,9 @@ async def test_async_refresh_reloads_device_cache(hass: HomeAssistant) -> None:
     """Refresh an initialised cloud list off the event loop."""
     manager = HASSTuyaBLEDeviceManager(hass, {})
     update = Mock()
-    manager._manager = cast(Any, SimpleNamespace(update_device_cache=update))
+    manager._manager = cast(
+        Any, SimpleNamespace(update_device_cache=update, device_map={})
+    )
     await manager.async_refresh()
     update.assert_called_once_with()
 
@@ -277,3 +284,61 @@ async def test_probe_candidates_initialise_missing_manager(
         count, candidates = await manager.get_probe_candidates("", None)
     assert count == 1
     assert [c.device_id for c in candidates] == ["deviceid"]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("60009001", CLOUD_ERROR_PERMISSION_DENIED),
+        ("28841002", CLOUD_ERROR_PERMISSION_DENIED),
+        ("1004", CLOUD_ERROR_SYNC_FAILED),
+        (None, CLOUD_ERROR_SYNC_FAILED),
+    ],
+)
+def test_classify_cloud_error(code: str | None, expected: str) -> None:
+    """Project permission failures are told apart from other API errors."""
+    assert _classify_cloud_error(code) == expected
+
+
+@pytest.mark.parametrize("code", ["60009001", "28841002"])
+async def test_async_refresh_records_project_error(
+    hass: HomeAssistant, code: str
+) -> None:
+    """An API permission or subscription error becomes a reported reason."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(
+        Any,
+        SimpleNamespace(
+            update_device_cache=Mock(
+                side_effect=ApiRequestException(error_code=code, error_message="denied")
+            ),
+            device_map={},
+        ),
+    )
+    await manager.async_refresh()
+    assert manager.last_cloud_error == CLOUD_ERROR_PERMISSION_DENIED
+
+
+async def test_async_refresh_records_empty_account(hass: HomeAssistant) -> None:
+    """An account with no devices is reported instead of a generic miss."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(
+        Any, SimpleNamespace(update_device_cache=Mock(), device_map={})
+    )
+    await manager.async_refresh()
+    assert manager.last_cloud_error == CLOUD_ERROR_NO_DEVICES
+
+
+async def test_async_refresh_clears_previous_error(hass: HomeAssistant) -> None:
+    """A successful reload forgets the reason of the previous failure."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._last_cloud_error = CLOUD_ERROR_PERMISSION_DENIED
+    manager._manager = cast(
+        Any,
+        SimpleNamespace(
+            update_device_cache=Mock(),
+            device_map={"device": SimpleNamespace(uuid="uuid")},
+        ),
+    )
+    await manager.async_refresh()
+    assert manager.last_cloud_error is None
