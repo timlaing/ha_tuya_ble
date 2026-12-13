@@ -525,10 +525,6 @@ class HASSTuyaBLEDeviceManager:
             _LOGGER.debug(
                 "No product ID advertised, matching account-wide device list by UUID"
             )
-            # UUID-only matching resolves each record's own product against
-            # the descriptor registry during the scan; warm its cache off the
-            # event loop first so a cold registry cannot block on YAML I/O.
-            await async_setup_registry(self._hass)
         else:
             categories = await self._hass.async_add_executor_job(
                 _categories_for_product_id, product_id
@@ -539,6 +535,13 @@ class HASSTuyaBLEDeviceManager:
         deadline = time.monotonic() + _ACCOUNT_LOOKUP_TIMEOUT
         try:
             async with asyncio.timeout(_ACCOUNT_LOOKUP_TIMEOUT):
+                if product_id is None:
+                    # UUID-only matching resolves each record's own product
+                    # against the descriptor registry during the scan; warm
+                    # its cache off the event loop first so a cold registry
+                    # cannot block on YAML I/O. Inside the guard so a failed
+                    # cold read is recorded like any other lookup failure.
+                    await async_setup_registry(self._hass)
                 record = await self._async_scan_account_pages(
                     api, uuid, product_id, categories, deadline
                 )

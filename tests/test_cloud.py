@@ -1466,6 +1466,25 @@ async def test_account_wide_lookup_by_uuid_sets_up_registry_first() -> None:
     assert len(calls) == 1
 
 
+async def test_account_wide_lookup_by_uuid_reports_registry_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed cold registry read is a failed lookup, not a clean miss."""
+    manager, calls = _account_manager([_account_response([_account_record()])])
+    setup = AsyncMock(side_effect=OSError(_ACCOUNT_SECRET))
+    with (
+        patch.object(cloud_module, "async_setup_registry", setup),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert await manager.get_device_credentials_by_uuid(_ACCOUNT_UUID) is None
+
+    setup.assert_awaited_once_with(manager._hass)  # pylint: disable=protected-access
+    assert manager.account_lookup_failed is True
+    assert not calls
+    assert "Account-wide device lookup failed" in caplog.text
+    assert _ACCOUNT_SECRET not in caplog.text
+
+
 async def test_account_wide_lookup_with_product_ignores_other_descriptor(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
