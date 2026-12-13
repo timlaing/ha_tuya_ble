@@ -271,6 +271,24 @@
           "micro_adjust": "Micro adjust"
         }
       },
+      "seat_temperature_level": {
+        "name": "Seat temperature",
+        "state": {
+          "normal": "Off",
+          "33": "Low",
+          "37": "Medium",
+          "40": "High"
+        }
+      },
+      "water_temperature_level": {
+        "name": "Water temperature",
+        "state": {
+          "normal": "Off",
+          "33": "33 °C",
+          "37": "37 °C",
+          "40": "40 °C"
+        }
+      },
       "stair_mode": {
         "name": "Mode",
         "state": {
@@ -474,6 +492,12 @@
       }
     },
     "sensor": {
+      "seat_temperature": {
+        "name": "Seat temperature"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
       "unlock_fingerprint": {
         "name": "Last used fingerprint"
       },
@@ -774,6 +798,18 @@
       }
     },
     "switch": {
+      "deodorization": {
+        "name": "Deodorization"
+      },
+      "night_light": {
+        "name": "Night light"
+      },
+      "economy_mode": {
+        "name": "Economy mode"
+      },
+      "auto_lid": {
+        "name": "Automatic lid"
+      },
       "automatic_lock": {
         "name": "Automatic locking"
       },

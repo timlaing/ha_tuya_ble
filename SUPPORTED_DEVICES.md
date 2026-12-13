@@ -289,3 +289,7 @@ reference, including every category this integration does not use, is in
 ## Laser cat toys (category_id `dcq`)
 
 - **Petoneer Smart Dot TY011** (product_id `rpin4n8q`, Tuya BT3L module, firmware 1.2, protocol 4.2): laser switch (DP 105) and play pattern select (DP 104: off, small, medium, large; a pattern runs about 5 minutes). Tested by the owner on one unit through an ESPHome Bluetooth proxy. The Tuya cloud returns no schema for this product; the data points come from the module-swap teardown of the same model (templates.blakadder.com/petoneer_TY011.html). Not exposed: manual X/Y position (DP 102, raw), schedule (DP 103, raw) and DP 106, which factory-resets the toy's MCU. The toy reports a value only when it changes.
+
+## Smart toilets (category_id `mt`)
+
+- **Smart Toilet Seat** (product_id `axcgw2ox`): power (DP 1), deodorization (DP 6), night light (DP 8), economy mode (DP 10) and automatic lid (DP 11, config) switches, seat (DP 111) and water (DP 113) temperature level selects, and seat (DP 25) / water (DP 17) temperature sensors. From ha-tuya-ble/ha_tuya_ble#364; the `mt` mapping applies to any `mt` product. Pairing needs the legacy key derivation tracked in #311.
