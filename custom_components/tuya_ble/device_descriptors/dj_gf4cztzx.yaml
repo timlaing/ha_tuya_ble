@@ -1,0 +1,22 @@
+# BLE 14W Light Bulb CCT, sold on Amazon as the LUX FACT bulb. Tunable white, no RGB.
+# The cloud local_strategy for this product maps switch_led=1, work_mode=2,
+# bright_value_v2=3 (10-1000), temp_value_v2=4 (0-1000), scene_data_v2=6,
+# countdown_1=7, do_not_disturb=34. That is the low-numbered DP layout, not the
+# 20-24 layout in _category_dj.yaml, so the category default does not work.
+category: dj
+product_id: gf4cztzx
+manufacturer: LUX FACT
+device_name: BLE 14W Light Bulb CCT
+model_name: gf4cztzx
+entities:
+  light:
+    - translation_key: switch_led
+      name: Light
+      switch_dp_id: 1
+      color_mode_dp_id: 2
+      brightness_dp_id: 3
+      color_temp_dp_id: 4
+      brightness_min: 10
+      brightness_max: 1000
+      color_temp_min: 0
+      color_temp_max: 1000
