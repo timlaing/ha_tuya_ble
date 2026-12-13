@@ -505,6 +505,95 @@ async def test_real_pair_response_future(
     )
 
 
+async def _write_handshake(
+    device: _ProbeDevice,
+    packets: list[bytes],
+    status_reply: TuyaBLECode,
+    datapoint: bool,
+) -> None:
+    """Drive one handshake, answering STATUS with ``status_reply`` (#310)."""
+    seq_num = device._current_seq_num - 1
+    if seq_num == 1:
+        reply = bytearray(46)
+        reply[2] = 3
+        reply[5] = 1
+        device._handle_command_or_response(
+            1, seq_num, TuyaBLECode.FUN_SENDER_DEVICE_INFO, bytes(reply)
+        )
+    elif seq_num == 2:
+        device._handle_command_or_response(
+            2, seq_num, TuyaBLECode.FUN_SENDER_PAIR, b"\x02"
+        )
+    else:
+        # The fridge acknowledges the status request with a DPS packet and then
+        # sends the datapoint report as a separate message.
+        device._handle_command_or_response(3, seq_num, status_reply, b"")
+        if datapoint:
+            device._parse_datapoints_v3(0.0, 0, b"\x01\x01\x01\x01", 0)
+
+
+@pytest.mark.parametrize(
+    ("status_reply", "datapoint", "expected"),
+    [
+        (TuyaBLECode.FUN_SENDER_DPS, True, ProbeOutcome.MATCHED),
+        (TuyaBLECode.FUN_SENDER_DPS, False, ProbeOutcome.RETRYABLE),
+    ],
+)
+async def test_dps_coded_status_ack(
+    monkeypatch: pytest.MonkeyPatch,
+    status_reply: TuyaBLECode,
+    datapoint: bool,
+    expected: ProbeOutcome,
+) -> None:
+    """A correlated DPS ack is accepted, but only a datapoint proves the match."""
+    ble, adv = _input()
+    client = FakeBleakClient()
+
+    async def connect(device: _ProbeDevice) -> Any:
+        return client
+
+    async def write(device: _ProbeDevice, packets: list[bytes]) -> None:
+        await _write_handshake(device, packets, status_reply, datapoint)
+
+    monkeypatch.setattr(_ProbeDevice, "_try_establish_connection", connect)
+    monkeypatch.setattr(_ProbeDevice, "_int_send_packet_while_connected", write)
+    if not datapoint:
+        # Bound the wait for a report this device never sends.
+        monkeypatch.setattr(probe_module, "PROBE_TIMEOUT", 0.2)
+    assert (
+        await async_probe_authenticated_status(
+            ble, adv, make_credentials(), "1234567890abcdef", frozenset({1})
+        )
+        == expected
+    )
+
+
+async def test_uncorrelated_dps_is_not_a_status_ack() -> None:
+    """Only a DPS packet answering the status request counts as its ack."""
+    ble, adv = _input()
+    device = _ProbeDevice(ble, adv)
+    device._handle_command_or_response(9, 0, TuyaBLECode.FUN_SENDER_DPS, b"")
+    assert not device.status_accepted
+    pending = asyncio.get_running_loop().create_future()
+    device._input_expected_responses[5] = pending
+    device._input_expected_codes[5] = TuyaBLECode.FUN_SENDER_PAIR
+    with pytest.raises(TuyaBLEDataFormatError):
+        device._handle_command_or_response(6, 5, TuyaBLECode.FUN_SENDER_DPS, b"")
+    assert not device.status_accepted
+
+
+async def test_dps_status_ack_is_classic_only() -> None:
+    """Protocol 4 never treats a DPS packet as the status acknowledgement."""
+    ble, adv = _input()
+    device = _ProbeDevice(ble, adv)
+    device._protocol_version = 4
+    pending = asyncio.get_running_loop().create_future()
+    device._input_expected_responses[3] = pending
+    device._input_expected_codes[3] = TuyaBLECode.FUN_SENDER_DEVICE_STATUS
+    device._handle_command_or_response(4, 3, TuyaBLECode.FUN_SENDER_DPS, b"")
+    assert not device.status_accepted
+
+
 async def test_unsolicited_pair_rejection_is_not_conclusive() -> None:
     """An unrelated rejection is not evidence of a conclusive pairing refusal."""
     ble, adv = _input()

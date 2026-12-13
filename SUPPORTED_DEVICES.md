@@ -18,6 +18,7 @@ Entities require matching reported types at platform setup. See [evidence and ev
 - **CubeTouch II** (product_id `xhf790if`): built-in battery with USB type C charging.
 - **Nedis SmartLife Finger Robot** (product_id `yn4x5fa7`).
 - **Finger Robot CBF02V2** (product_id `bo25vaxy`, sold as KKmoon): Click/Switch mode (DP 2), switch (DP 1, in both modes), push button and hold time 0.3–10 s (DPs 1/3, Click mode), up/down position 0–30 (DPs 4/5), battery (DP 8) and an **Invert switch status** button (DP 102) that flips the on/off indication without moving the arm. The switch reads and writes DP 1 inverted, as tested by the owner; if your unit shows the wrong state, press Invert switch status once. No program, reverse-position or charge-status entities: the device has only two modes, and charge status (DP 7) was never reported by the CR2-powered test unit. Auto adjustment (DP 101) is not exposed.
+- **Luminea ZX-5816 Fingerbot** (product_id `knp8dybt`): push button (DP 1), mode select (DP 2) with only the app's "click" mode verified, hold time 0.3–10 s (DP 3), up/down position 0–30 % (DPs 4/5) and battery (DP 8). No switch or program entities: the rest of the mode enum is unknown.
 
 Programming (series of actions) is implemented for Fingerbot Plus. Exposed entities: Program (switch), Repeat forever, Repeats count, Idle position, and Program (text). Format: `position[/time];...` where position is in percent, optional time is in seconds.
 
@@ -42,6 +43,8 @@ Programming (series of actions) is implemented for Fingerbot Plus. Exposed entit
 ## Luminance sensors (category_id `ldcg`)
 
 - **Brightness Thermometer (BLE Version)** (product_id `nbb3feq2`): illuminance (DP 2, lx), temperature (DP 6, tenths of a degree), humidity (DP 7, tenths of a percent) and battery (DP 4). DP layout from the device's cloud schema; verified on a real device. DP 9 (brightness sensitivity, a 10–100 lx setting) stays unmapped.
+
+- **RV Tank Sensor Monitor** (product_id `vsa5hkds`): an ultrasonic tank level sensor that Tuya files under this category. Distance from the sensor to the liquid surface (DP 2, mm; the cloud schema names it `bright_value`, range 0-4000). It is the only data point the device reports; verified on a real device.
 
 ## CO2 sensors (category_id `co2bj`)
 
@@ -101,6 +104,7 @@ New descriptors (see [DP evidence](docs/PRIMARY_LOCKS.md)):
 - **Smart Lock C-014S** (`djrqe0q6`, also sold as LOOCK A04 TUYA): DP46 lock / empty-RAW DP71 unlock, DP47 state, battery, alarm, last-used user IDs, automatic-lock switch, auto-lock delay (3–600 s), volume and verification mode, and a DP24 doorbell event.
 - **Drawer Lock CTL20** (`tkbdvrzr`): timestamped DP71 unlock button only; no reliable lock-state DP. Other CTL20H-like mappings need this product's redacted schema before they can be added.
 - **Drawer Lock** (`ahz7wpy9`, #257): battery, DP47 motor state, DP40 door status (unknown/open/closed) and last-used Bluetooth/remote-phone user IDs (disabled by default). DP71 `ble_unlock_check` is marked sensitive but no unlock command is exposed: the BLE handshake has not completed and no unlock payload was captured.
+- **KLLOQUE Fingerprint Knob Lock** (`pkhl2zbs`, #306): battery, DP40 door status (unknown/open/closed), DP47 motor state, DP46 manual-lock, DP11 anti-lock-outside and DP22 hijack diagnostics, the 4-value lock alarm, last-used fingerprint/key/Bluetooth/remote-phone user IDs (disabled by default), and the beep-volume and reverse-lock settings. No lock or unlock entity is exposed: the BLE handshake has not completed on this model, and the RAW record/key/check DPs 20/69/70/71/73 are marked sensitive.
 - **Pulido P13** (`kdq0tdbz`, #296): for units reporting `jtmspro` rather than `ms`. Battery state, DP47 motor state and DP40 door status, the 14-value lock alarm, last-used fingerprint/password/card/Bluetooth/temporary/remote-phone/remote-voice IDs (disabled by default), and the verified volume, reverse-lock, automatic-lock and auto-lock-delay settings. No lock or unlock command is exposed: DP47 is status-only, the RAW key/check DPs 61/71/73 are marked sensitive, and no BLE report or unlock payload was captured.
 
 Timestamped unlock needs the cloud `ble_unlock_check` captured during initial setup;

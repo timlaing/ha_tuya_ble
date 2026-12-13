@@ -754,6 +754,9 @@
       },
       "feet_time_left": {
         "name": "Feet time remaining"
+      },
+      "distance_to_liquid": {
+        "name": "Distance to liquid"
       }
     },
     "switch": {

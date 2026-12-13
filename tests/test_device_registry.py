@@ -950,9 +950,16 @@ def test_every_mode_gated_descriptor_exposes_a_mode_select() -> None:
     assert missing == []
 
 
-# Products whose Thing Model mode enum has only two entries and no Program
-# mode: the CBF02V2 reports ``mode`` as ``[click, long_press]``.
-_TWO_MODE_SZJQR_PRODUCTS = frozenset({"bo25vaxy"})
+# Mode selects that differ from the Fingerbot Plus default
+# ["push", "switch", "program"], mapped to the options they declare. The
+# options map positionally onto the wire values the mode data point accepts.
+_MODE_OPTIONS_BY_PRODUCT = {
+    # The CBF02V2 reports ``mode`` as ``[click, long_press]``: no Program mode.
+    "bo25vaxy": ["push", "switch"],
+    # Only the ZX-5816's app "click" mode (wire value 0) is verified; the rest
+    # of its mode enum is unknown, so no further options are claimed.
+    "knp8dybt": ["click"],
+}
 
 
 def test_fingerbot_mode_select_is_uniform() -> None:
@@ -960,17 +967,17 @@ def test_fingerbot_mode_select_is_uniform() -> None:
 
     The options map positionally onto the wire values the mode data point
     accepts, so the order is part of the contract rather than a preference. A
-    product whose schema has no Program mode drops only that trailing option.
+    product whose schema has no Program mode drops only that trailing option,
+    and a product with an unverified mode enum declares only the options it has
+    evidence for -- both are listed in ``_MODE_OPTIONS_BY_PRODUCT``.
     """
     offenders = [
         f"{product.product_id} declares {desc.options}"
         for product in _szjqr_products()
         for desc in _mode_selects(product)
         if desc.options
-        != (
-            ["push", "switch"]
-            if product.product_id in _TWO_MODE_SZJQR_PRODUCTS
-            else ["push", "switch", "program"]
+        != _MODE_OPTIONS_BY_PRODUCT.get(
+            product.product_id, ["push", "switch", "program"]
         )
     ]
     assert offenders == []
@@ -1477,3 +1484,24 @@ def test_ldcg_brightness_thermometer_maps_the_reported_data_points() -> None:
         "humidity": (7, 10.0, ["7"]),
         "battery": (4, 1.0, None),
     }
+
+
+def test_ldcg_rv_tank_sensor_maps_distance_to_liquid() -> None:
+    """The ``ldcg`` RV Tank Sensor Monitor reports one distance, not a brightness.
+
+    Tuya files this ultrasonic tank sensor under the luminance category and its
+    cloud schema names the only data point ``bright_value`` (DP 2), but the
+    value is the distance from the sensor to the liquid surface in millimetres.
+    ``liquid_depth`` is kept as a legacy key so an entity created by a
+    hand-written descriptor is adopted.
+    """
+    product = get_registry().get("ldcg", "vsa5hkds")
+    assert product is not None
+    assert product.device_name == "RV Tank Sensor Monitor"
+    (desc,) = product.get("sensor")
+    assert (desc.dp_id, desc.translation_key, desc.legacy_keys) == (
+        2,
+        "distance_to_liquid",
+        ["liquid_depth"],
+    )
+    assert (desc.device_class, desc.unit) == ("distance", "mm")
