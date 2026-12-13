@@ -92,10 +92,7 @@ def test_descriptor_uses_the_reported_product_and_dp_set() -> None:
 
 def test_other_swtz_thermometers_are_unchanged() -> None:
     """Adding this product does not alter the existing swtz descriptors."""
-    for product_id, probe_dps in (
-        ("iv13iqhf", {2, 3}),
-        ("o3nnpkat", {2, 3, 4, 5, 28, 29}),
-    ):
+    for product_id, probe_dps in (("iv13iqhf", {2, 3}),):
         device = make_status_device(device_cls=EntityDevice)
         device.initialize_with_credentials(
             make_credentials(category="swtz", product_id=product_id)

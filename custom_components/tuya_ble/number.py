@@ -15,7 +15,7 @@ from homeassistant.components.number import (
 from homeassistant.components.number.const import NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -50,6 +50,10 @@ class TuyaBLENumberMapping:
     getter: TuyaBLENumberGetter = None
     setter: TuyaBLENumberSetter = None
     mode: NumberMode = NumberMode.BOX
+    # Unknown instead of the minimum until the device first reports.
+    default_to_minimum: bool = True
+    # Suppress coordinator updates that do not change the published value.
+    publish_on_change: bool = False
 
 
 @dataclass
@@ -125,6 +129,8 @@ def _build_number_mapping(desc: EntityDescriptor) -> TuyaBLENumberMapping:
         kwargs["setter"] = setter
     if desc.dp_type is not None:
         kwargs["dp_type"] = TuyaBLEDataPointType(desc.dp_type)
+    kwargs["default_to_minimum"] = bool(desc.extra.get("default_to_minimum", True))
+    kwargs["publish_on_change"] = bool(desc.extra.get("publish_on_change", False))
     return TuyaBLENumberMapping(**kwargs)
 
 
@@ -176,6 +182,23 @@ class TuyaBLENumber(TuyaBLEEntity, NumberEntity):  # pylint: disable=abstract-me
         super().__init__(hass, coordinator, device, product, number_mapping.description)
         self._mapping = number_mapping
         self._attr_mode = number_mapping.mode
+        self._last_published_state: tuple[bool, float | None] | None = None
+
+    @property
+    def dp_id(self) -> int:
+        """Return the datapoint id for descriptor read handlers."""
+        return self._mapping.dp_id
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Suppress unchanged reports for numbers that opt into this behavior."""
+        if self._mapping.publish_on_change:
+            available = self.available
+            state = (available, self.native_value if available else None)
+            if state == self._last_published_state:
+                return
+            self._last_published_state = state
+        super()._handle_coordinator_update()
 
     @property
     def native_value(self) -> float | None:
@@ -187,7 +210,9 @@ class TuyaBLENumber(TuyaBLEEntity, NumberEntity):  # pylint: disable=abstract-me
         if datapoint and isinstance(datapoint.value, (int, float)):
             return datapoint.value / self._mapping.coefficient
 
-        return self._mapping.description.native_min_value
+        if self._mapping.default_to_minimum:
+            return self._mapping.description.native_min_value
+        return None
 
     def set_native_value(self, value: float) -> None:
         """Send the new value to the device, applying the coefficient."""

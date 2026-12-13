@@ -60,7 +60,6 @@ def _device(product_id: str) -> TuyaBLEDevice:
     [
         ("iv13iqhf", "GRILLMEISTER Bluetooth Cooking Thermometer"),
         ("3rzngbyy", "GRILLMEISTER Grill Thermometer GTGT 2.4 A2"),
-        ("o3nnpkat", "BTH08 Smart Meat Thermometer"),
     ],
 )
 def test_descriptor_maps_only_battery_and_probes(product_id: str, name: str) -> None:
@@ -79,7 +78,12 @@ def test_descriptor_maps_only_battery_and_probes(product_id: str, name: str) -> 
 def test_probe_sensor_mappings(product_id: str) -> None:
     """Each probe is a 0.1 degC temperature measurement on its own DP."""
     mappings = sensor.get_mapping_by_device(_device(product_id))
-    battery, *probes = mappings
+    battery = mappings[0]
+    probes = [
+        mapping
+        for mapping in mappings
+        if mapping.description.device_class == SensorDeviceClass.TEMPERATURE
+    ]
     assert battery.dp_id == 1
     assert battery.description.device_class == SensorDeviceClass.BATTERY
     assert battery.description.entity_category is EntityCategory.DIAGNOSTIC
@@ -107,6 +111,7 @@ async def test_probe_readings_are_signed_tenths(
     entities = [
         sensor.TuyaBLESensor(hass, coordinator, device, product, mapping)
         for mapping in sensor.get_mapping_by_device(device)
+        if mapping.dp_id == 1 or mapping.dp_id in _PROBES[product_id]
     ]
     with patch.object(sensor.TuyaBLESensor, "async_write_ha_state"):
         for entity in entities:
