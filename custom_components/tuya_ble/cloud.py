@@ -352,6 +352,26 @@ def _account_uuid_matches(
     ]
 
 
+def _account_page_matches(
+    records: list[Mapping[str, Any]],
+    uuid: str,
+    product_id: str | None,
+    categories: frozenset[str],
+) -> list[Mapping[str, Any]]:
+    """Return page matches for the advertised-product or UUID-only mode."""
+    if product_id is None:
+        return _account_uuid_matches(records, uuid)
+    return _account_matches(records, uuid, product_id, categories)
+
+
+def _account_is_ambiguous(matches: list[Mapping[str, Any]]) -> bool:
+    """Return whether matches span more than one distinct device ID."""
+    return (
+        len({_account_string(record, "id", "devId", "deviceId") for record in matches})
+        > 1
+    )
+
+
 def _account_customer_device(record: Mapping[str, Any]) -> CustomerDevice | None:
     """Build a cloud device from allowlisted, complete account-wide fields."""
     device_id = _account_string(record, "id", "devId", "deviceId")
@@ -547,6 +567,31 @@ class HASSTuyaBLEDeviceManager:
             return None
         return device
 
+    async def _async_fetch_account_page(
+        self,
+        api: Any,
+        page: int,
+        seen: int,
+        cursor: str | None,
+        deadline: float,
+    ) -> tuple[list[Mapping[str, Any]], bool, str | None] | None:
+        """Fetch and parse one account page, or mark the lookup failed."""
+        if time.monotonic() >= deadline:
+            self._account_lookup_failed = True
+            _LOGGER.debug("Account-wide device lookup deadline reached")
+            return None
+        params: dict[str, Any] = {"size": _ACCOUNT_PAGE_SIZE}
+        if cursor:
+            params["last_row_key"] = cursor
+        response = await self._hass.async_add_executor_job(
+            api.get, _ACCOUNT_DEVICES_PATH, params
+        )
+        parsed = _account_page(response, page, _ACCOUNT_PAGE_SIZE, seen)
+        if parsed is None:
+            self._account_lookup_failed = True
+            _LOGGER.debug("Account-wide device response was invalid or incomplete")
+        return parsed
+
     async def _async_scan_account_pages(
         self,
         api: Any,
@@ -560,20 +605,10 @@ class HASSTuyaBLEDeviceManager:
         matches: list[Mapping[str, Any]] = []
         cursor: str | None = None
         for page in range(1, _ACCOUNT_MAX_PAGES + 1):
-            if time.monotonic() >= deadline:
-                self._account_lookup_failed = True
-                _LOGGER.debug("Account-wide device lookup deadline reached")
-                return None
-            params: dict[str, Any] = {"size": _ACCOUNT_PAGE_SIZE}
-            if cursor:
-                params["last_row_key"] = cursor
-            response = await self._hass.async_add_executor_job(
-                api.get, _ACCOUNT_DEVICES_PATH, params
+            parsed = await self._async_fetch_account_page(
+                api, page, seen, cursor, deadline
             )
-            parsed = _account_page(response, page, _ACCOUNT_PAGE_SIZE, seen)
             if parsed is None:
-                self._account_lookup_failed = True
-                _LOGGER.debug("Account-wide device response was invalid or incomplete")
                 return None
             records, has_more, cursor = parsed
             seen += len(records)
@@ -581,18 +616,8 @@ class HASSTuyaBLEDeviceManager:
                 self._account_lookup_failed = True
                 _LOGGER.debug("Account-wide device list exceeded the record cap")
                 return None
-            matches.extend(
-                _account_uuid_matches(records, uuid)
-                if product_id is None
-                else _account_matches(records, uuid, product_id, categories)
-            )
-            if (
-                len({
-                    _account_string(record, "id", "devId", "deviceId")
-                    for record in matches
-                })
-                > 1
-            ):
+            matches.extend(_account_page_matches(records, uuid, product_id, categories))
+            if _account_is_ambiguous(matches):
                 _LOGGER.warning("Multiple Tuya cloud devices match UUID %s", uuid)
                 return None
             if not has_more:
