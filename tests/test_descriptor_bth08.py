@@ -116,6 +116,9 @@ async def test_bth08_probe_availability_follows_presence_bitmap(
     # A malformed presence payload makes every probe unavailable.
     add_dp(device, 16, TuyaBLEDataPointType.DT_VALUE, 1)
     assert probe1.available is False
+    add_dp(device, 16, TuyaBLEDataPointType.DT_RAW, b"\x01\x02")
+    assert probe1.available is False
+    assert probe2.available is False
 
     # Bit 1 set only: probe 2 is present, probe 1 is not.
     add_dp(device, 16, TuyaBLEDataPointType.DT_RAW, b"\x02")
@@ -206,12 +209,27 @@ async def test_bth08_alarm_sensors_follow_bitmap_bits(hass: HomeAssistant) -> No
     assert probe1.is_on is True
     assert probe2.is_on is False
 
+    # An integer payload is read by bit; other payloads read as off.
+    add_dp(device, 22, TuyaBLEDataPointType.DT_VALUE, 2)
+    alarm_dp = device.datapoints[22]
+    assert alarm_dp is not None
+    coordinator._async_handle_update([alarm_dp])
+    assert probe1.is_on is False
+    assert probe2.is_on is True
+
+    add_dp(device, 22, TuyaBLEDataPointType.DT_ENUM, "alarm")
+    alarm_dp = device.datapoints[22]
+    assert alarm_dp is not None
+    coordinator._async_handle_update([alarm_dp])
+    assert probe1.is_on is False
+    assert probe2.is_on is False
+
     # A later report without DP22 keeps the last alarm state.
     add_dp(device, 2, TuyaBLEDataPointType.DT_VALUE, 250)
     temp_dp = device.datapoints[2]
     assert temp_dp is not None
     coordinator._async_handle_update([temp_dp])
-    assert probe1.is_on is True
+    assert probe1.is_on is False
 
     # After a disconnect the alarm is unknown again until re-reported.
     coordinator._async_handle_disconnect()
