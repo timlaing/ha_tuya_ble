@@ -13,6 +13,8 @@ from Crypto.Cipher import AES
 
 from .advertisement import TuyaBLEIdentityRecord, decode_fd50_identity_record
 from .const import (
+    CHARACTERISTIC_WRITE_V4,
+    SECURITY_FLAG_V2_SESSION,
     V4_VALUE_WIDTHS,
     TuyaBLECode,
     TuyaBLEDataPointType,
@@ -370,6 +372,19 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
             (self._security_v2_key or self._local_key) + srand, usedforsecurity=False
         ).digest()
         self._auth_key = data[14:46]
+        # Some bound FD50 combo bulbs end the link on PAIR. Require both
+        # descriptor opt-in and the verified Security V2 device-info format.
+        self._implicit_session = (
+            self._device_info is not None
+            and self._device_info.status_handshake
+            and self._write_char == CHARACTERISTIC_WRITE_V4
+            and self._protocol_version_str == "4.8"
+            and self._is_bound
+            and self.security_v2
+            and security is not None
+            and security.security_v2
+            and security.security_v2_enabled
+        )
         _LOGGER.debug(
             "%s: Device info: firmware %s, protocol %s, hardware %s,"
             " flags 0x%02x, bound %s, security %s, reported V2 supported %s,"
@@ -600,6 +615,12 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
         if not self._input_buffer:
             raise TuyaBLEDataFormatError()
         security_flag = self._input_buffer[0]
+        if (
+            self._implicit_session
+            and self._session_key is not None
+            and security_flag != SECURITY_FLAG_V2_SESSION
+        ):
+            raise TuyaBLEDataFormatError()
         key = self._get_key(security_flag)
         iv = self._input_buffer[1:17]
         encrypted = self._input_buffer[17:]

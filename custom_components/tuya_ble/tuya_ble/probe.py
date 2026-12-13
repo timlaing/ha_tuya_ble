@@ -509,11 +509,26 @@ class _ProbeDevice(TuyaBLEDevice):
 
     @property
     def paired_for_probe(self) -> bool:
-        """Only accept status datapoints after pair authentication succeeds."""
-        return self._is_paired
+        """Only accept reports after the device confirms its session."""
+        return self.status_accepted if self._implicit_session else self._is_paired
 
-    def _failed_pair_outcome(self) -> ProbeOutcome:
-        """Classify only an explicit PAIR refusal as conclusive."""
+    async def _probe_pair(self) -> ProbeOutcome | None:
+        """Continue to STATUS unless an explicit PAIR was required and failed."""
+        if self._implicit_session:
+            return None
+        self.stage = ProbeStage.PAIR
+        self._awaiting_pair = True
+        try:
+            if not await self._send_packet_while_connected(
+                TuyaBLECode.FUN_SENDER_PAIR, self._build_pairing_request(), 0, True
+            ):
+                return ProbeOutcome.RETRYABLE
+            if self._is_paired:
+                return None
+        except TuyaBLEDeviceError:
+            pass  # Only an explicit refusal is conclusive.
+        finally:
+            self._awaiting_pair = False
         if self.pair_rejected:
             self.stage = ProbeStage.PAIR_REJECTED
             return ProbeOutcome.REJECTED
@@ -561,7 +576,7 @@ class _ProbeDevice(TuyaBLEDevice):
     async def authenticated_read(
         self, received: asyncio.Future[None], enable_status: Callable[[], None]
     ) -> ProbeOutcome:
-        """Execute only the three read/authentication protocol commands."""
+        """Read device info, pair when required and confirm the reported state."""
         self._status_result = received
         client = await self._try_establish_connection()
         if client is None:
@@ -572,11 +587,9 @@ class _ProbeDevice(TuyaBLEDevice):
         await self._start_notify(client, self._safe_notification_handler)
         await self._configure_packet_size(client)
         self.stage = ProbeStage.DEVICE_INFO
+        request = self._build_device_info_request()
         if not await self._send_packet_while_connected(
-            TuyaBLECode.FUN_SENDER_DEVICE_INFO,
-            self._build_device_info_request(),
-            0,
-            True,
+            TuyaBLECode.FUN_SENDER_DEVICE_INFO, request, 0, True
         ):
             return ProbeOutcome.RETRYABLE
         if self._session_key is None:
@@ -587,26 +600,16 @@ class _ProbeDevice(TuyaBLEDevice):
         if self._protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
             self.stage = ProbeStage.UNSUPPORTED
             return ProbeOutcome.INCONCLUSIVE
-        self.stage = ProbeStage.PAIR
-        self._awaiting_pair = True
-        try:
-            if not await self._send_packet_while_connected(
-                TuyaBLECode.FUN_SENDER_PAIR, self._build_pairing_request(), 0, True
-            ):
-                return ProbeOutcome.RETRYABLE
-        except TuyaBLEDeviceError:
-            return self._failed_pair_outcome()
-        finally:
-            self._awaiting_pair = False
-        if not self._is_paired:
-            return self._failed_pair_outcome()
+        if (outcome := await self._probe_pair()) is not None:
+            return outcome
         enable_status()
         self.stage = ProbeStage.STATUS
+        wait = self._implicit_session or self._protocol_version != 4
         if not await self._send_packet_while_connected(
-            TuyaBLECode.FUN_SENDER_DEVICE_STATUS, b"", 0, self._protocol_version != 4
+            TuyaBLECode.FUN_SENDER_DEVICE_STATUS, b"", 0, wait
         ):
             return ProbeOutcome.RETRYABLE
-        if self._protocol_version != 4 and not self.status_accepted:
+        if wait and not self.status_accepted:
             return ProbeOutcome.INCONCLUSIVE
         self.stage = ProbeStage.DATAPOINTS
         await received
@@ -658,13 +661,10 @@ async def async_probe_authenticated_status(
     expected_dp_ids: frozenset[int],
     stages: list[ProbeStage] | None = None,
 ) -> ProbeOutcome:
-    """Match only after encrypted device-info, accepted pair and expected DPs.
+    """Match only after encrypted device-info, session confirmation and expected DPs.
 
-    Timeouts and silent disconnects return RETRYABLE so the caller can retry
-    this identity once before advancing. Other failures remain INCONCLUSIVE;
-    neither failure outcome proves that the credentials match. Each invocation
-    uses a fresh connection and ephemeral credentials. When ``stages`` is
-    given, the stage a failed probe reached is appended to it.
+    Timeouts and silent disconnects are retryable with a fresh connection
+    and ephemeral credentials. Append the failed stage to ``stages`` when given.
     """
     outcome, stage = await _async_probe(
         ble_device, advertisement, credentials, pairing_uuid, expected_dp_ids
