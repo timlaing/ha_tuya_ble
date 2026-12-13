@@ -16,6 +16,7 @@ Entities require matching reported types at platform setup. See [evidence and ev
 - **CubeTouch II** (product_id `xhf790if`): built-in battery with USB type C charging.
 - **Nedis SmartLife Finger Robot** (product_id `yn4x5fa7`).
 - **Finger Robot CBF02V2** (product_id `bo25vaxy`, sold as KKmoon): Click/Switch mode (DP 2), switch (DP 1, in both modes), push button and hold time 0.3–10 s (DPs 1/3, Click mode), up/down position 0–30 (DPs 4/5), battery (DP 8) and an **Invert switch status** button (DP 102) that flips the on/off indication without moving the arm. The switch reads and writes DP 1 inverted, as tested by the owner; if your unit shows the wrong state, press Invert switch status once. No program, reverse-position or charge-status entities: the device has only two modes, and charge status (DP 7) was never reported by the CR2-powered test unit. Auto adjustment (DP 101) is not exposed.
+- **Luminea ZX-5816 Fingerbot** (product_id `knp8dybt`): push button (DP 1), mode select (DP 2) with only the app's "click" mode verified, hold time 0.3–10 s (DP 3), up/down position 0–30 % (DPs 4/5) and battery (DP 8). No switch or program entities: the rest of the mode enum is unknown.
 
 Programming (series of actions) is implemented for Fingerbot Plus. Exposed entities: Program (switch), Repeat forever, Repeats count, Idle position, and Program (text). Format: `position[/time];...` where position is in percent, optional time is in seconds.
 

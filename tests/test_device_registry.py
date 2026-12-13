@@ -950,9 +950,16 @@ def test_every_mode_gated_descriptor_exposes_a_mode_select() -> None:
     assert missing == []
 
 
-# Products whose Thing Model mode enum has only two entries and no Program
-# mode: the CBF02V2 reports ``mode`` as ``[click, long_press]``.
-_TWO_MODE_SZJQR_PRODUCTS = frozenset({"bo25vaxy"})
+# Mode selects that differ from the Fingerbot Plus default
+# ["push", "switch", "program"], mapped to the options they declare. The
+# options map positionally onto the wire values the mode data point accepts.
+_MODE_OPTIONS_BY_PRODUCT = {
+    # The CBF02V2 reports ``mode`` as ``[click, long_press]``: no Program mode.
+    "bo25vaxy": ["push", "switch"],
+    # Only the ZX-5816's app "click" mode (wire value 0) is verified; the rest
+    # of its mode enum is unknown, so no further options are claimed.
+    "knp8dybt": ["click"],
+}
 
 
 def test_fingerbot_mode_select_is_uniform() -> None:
@@ -960,17 +967,17 @@ def test_fingerbot_mode_select_is_uniform() -> None:
 
     The options map positionally onto the wire values the mode data point
     accepts, so the order is part of the contract rather than a preference. A
-    product whose schema has no Program mode drops only that trailing option.
+    product whose schema has no Program mode drops only that trailing option,
+    and a product with an unverified mode enum declares only the options it has
+    evidence for -- both are listed in ``_MODE_OPTIONS_BY_PRODUCT``.
     """
     offenders = [
         f"{product.product_id} declares {desc.options}"
         for product in _szjqr_products()
         for desc in _mode_selects(product)
         if desc.options
-        != (
-            ["push", "switch"]
-            if product.product_id in _TWO_MODE_SZJQR_PRODUCTS
-            else ["push", "switch", "program"]
+        != _MODE_OPTIONS_BY_PRODUCT.get(
+            product.product_id, ["push", "switch", "program"]
         )
     ]
     assert offenders == []
