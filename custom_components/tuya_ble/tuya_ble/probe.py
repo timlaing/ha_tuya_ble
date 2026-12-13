@@ -1,4 +1,5 @@
 """Bounded, isolated authenticated BLE status read for cloud identity matching."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -435,13 +436,29 @@ class _ProbeDevice(TuyaBLEDevice):
     def _handle_command_or_response(
         self, seq_num: int, response_to: int, code: TuyaBLECode, data: bytes
     ) -> None:
-        """Track only a rejection correlated to the outstanding PAIR request."""
+        """Track a PAIR rejection and a DPS-coded acknowledgement of STATUS."""
         if (
             self._awaiting_pair
             and code == TuyaBLECode.FUN_SENDER_PAIR
             and response_to in self._input_expected_responses
         ):
             self.pair_rejected = len(data) == 1 and data[0] not in (0, 2)
+        elif (
+            self._protocol_version != 4
+            and code == TuyaBLECode.FUN_SENDER_DPS
+            and self._input_expected_codes.get(response_to)
+            == TuyaBLECode.FUN_SENDER_DEVICE_STATUS
+        ):
+            # Some classic firmware acknowledges the status request with a DPS
+            # packet instead of FUN_SENDER_DEVICE_STATUS (#310). Only a packet
+            # correlated to that outstanding request is accepted; the expected
+            # datapoint afterwards still proves the credentials.
+            self.status_accepted = True
+            _LOGGER.debug(
+                "%s: Device acknowledged the status request with %s",
+                self.address,
+                code.name,
+            )
         super()._handle_command_or_response(seq_num, response_to, code, data)
 
     def _decrypt_input(self) -> bytes:
