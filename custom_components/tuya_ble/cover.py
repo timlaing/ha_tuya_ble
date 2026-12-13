@@ -56,6 +56,11 @@ def _cover_description(desc: EntityDescriptor) -> CoverEntityDescription:
         key=desc.translation_key or "cover",
         name=desc.name,
         icon=desc.icon,
+        device_class=(
+            CoverDeviceClass(desc.device_class)
+            if desc.device_class is not None
+            else None
+        ),
     )
 
 

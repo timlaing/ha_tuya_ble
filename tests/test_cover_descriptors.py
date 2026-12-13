@@ -4,7 +4,11 @@ import asyncio
 from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.components.cover import ATTR_POSITION, CoverEntityFeature
+from homeassistant.components.cover import (
+    ATTR_POSITION,
+    CoverDeviceClass,
+    CoverEntityFeature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
 import pytest
@@ -292,3 +296,30 @@ async def test_cover_missing_optional_datapoints(hass: HomeAssistant) -> None:
         {"cl": TuyaBLECategoryCoverMapping(products={})},
     ):
         assert get_mapping_by_device(device) == []
+
+
+def test_aok_am25a_descriptor_scope() -> None:
+    """The A-OK AM25A maps an enum shade cover, motor selects and battery."""
+    assert get_mapped_dp_ids("cl", "dmpnppa5") == {1, 2, 3, 5, 13, 103}
+    descriptors = get_registry().products[("cl", "dmpnppa5")]
+    cover = descriptors.get("cover")[0]
+    assert cover.dp_type == 4
+    assert cover.device_class == "shade"
+    assert [select.dp_id for select in descriptors.get("select")] == [5, 103]
+    assert descriptors.get("select")[0].options == ["forward", "back"]
+    assert descriptors.get("select")[1].options == ["continuous", "micro_adjust"]
+    assert descriptors.get("sensor")[0].dp_id == 13
+
+
+async def test_aok_am25a_cover_mapping(hass: HomeAssistant) -> None:
+    """The enum state report is read as an enum and the entity is a shade."""
+    device, _, _ = build_context(hass)
+    device.initialize_with_credentials(
+        make_credentials(category="cl", product_id="dmpnppa5")
+    )
+    mapping = get_mapping_by_device(device)[0]
+    assert mapping.state_dp_id == 1
+    assert mapping.state_dp_type == TuyaBLEDataPointType.DT_ENUM
+    assert mapping.position_set_dp_id == 2
+    assert mapping.position_dp_id == 3
+    assert mapping.description.device_class == CoverDeviceClass.SHADE
