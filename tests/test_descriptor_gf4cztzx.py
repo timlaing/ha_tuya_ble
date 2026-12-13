@@ -62,5 +62,7 @@ async def test_turn_on_and_off_write_dp1(hass: HomeAssistant) -> None:
 
         await entity.async_turn_off()
         await hass.async_block_till_done()
-        assert device.datapoints[1].value is False
+        datapoint = device.datapoints[1]
+        assert datapoint is not None
+        assert datapoint.value is False
     assert device.datapoints[20] is None

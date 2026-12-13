@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Added
+
+- **BLE 14W Light Bulb CCT (`dj` / `gf4cztzx`, #321)**: on/off (DP 1), brightness (DP 3, 10–1000) and colour temperature (DP 4, 0–1000) from the product's cloud `local_strategy` DP IDs (not the `dj` default DPs 20–24, which this bulb ignores); work mode (DP 2) driven internally, no RGB; scene/countdown/do-not-disturb DPs not exposed. Thanks to @ingo916 for the descriptor and tests.
+
 ## [2.13.0] - 2026-12-12
 
 ### Added
