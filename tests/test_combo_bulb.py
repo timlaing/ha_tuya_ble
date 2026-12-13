@@ -334,3 +334,43 @@ async def test_no_ready_session_without_accepted_status(bound: bool) -> None:
     await device.stop()
     assert device.connection_generation == 0
     assert [f[0] for f in firmware.received] == ([0, 3] if bound else [0])
+
+
+@pytest.mark.parametrize("idle_disconnect", [True, False])
+async def test_combo_bulb_reconnect_repeats_status_handshake(
+    idle_disconnect: bool,
+) -> None:
+    """A second session repeats DEVICE_INFO + STATUS after either disconnect kind.
+
+    The flag-14 DEVICE_INFO reply must be accepted again even though the
+    first session left the device in implicit-session mode; both disconnect
+    paths clear the session key before the next handshake.
+    """
+    device = make_device()
+    device._idle_disconnect_delay = 5
+    device.set_ble_device_and_advertisement_data(device._ble_device, ADV)
+    device.initialize_with_credentials(with_descriptor_handshake(CREDS))
+    first = ComboBulb(CREDS, POWER)
+    second = ComboBulb(CREDS, POWER)
+    try:
+        with patch(RUNTIME_CONNECT, return_value=first):
+            await device.update()
+            await asyncio.wait_for(first.acknowledged.wait(), 0.5)
+        if idle_disconnect:
+            await device._idle_disconnect(0)
+        else:
+            client = device._client
+            assert client is not None
+            device._disconnected(client)
+        assert device._client is None
+        with patch(RUNTIME_CONNECT, return_value=second):
+            await device.update()
+            await asyncio.wait_for(second.acknowledged.wait(), 0.5)
+    finally:
+        await device.stop()
+    assert [f[0] for f in first.received if f[0] < 0x8000] == [0, 3]
+    assert [f[0] for f in second.received if f[0] < 0x8000] == [0, 3]
+    assert not second.violations
+    power = device.datapoints[20]
+    assert power is not None
+    assert power.value is True
