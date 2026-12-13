@@ -135,7 +135,13 @@ def test_probe_expected_dp_ids_fall_back_to_cloud_spec() -> None:
     """Unknown products probe against the DPs their cloud spec declares."""
     credentials = replace(
         make_credentials(category="cz", product_id="plug123456"),
-        functions=[{"code": "switch_1", "dp_id": 1, "type": "Boolean"}],
+        functions=[
+            {"code": "switch_1", "dp_id": 1, "type": "Boolean"},
+            "not-a-mapping",
+            {"code": "bool_id", "dp_id": True, "type": "Boolean"},
+            {"code": "zero_id", "dp_id": 0, "type": "Boolean"},
+            {"code": "no_id", "type": "Boolean"},
+        ],
         status_range=[{"code": "cur_power", "dp_id": 19, "type": "Integer"}],
     )
 
@@ -236,3 +242,67 @@ async def test_failed_plug_write_rolls_back_without_notifying(
     assert datapoint.value is False
     assert entity.is_on is False
     write_state.assert_not_called()
+
+
+def _plug_entity(hass: HomeAssistant) -> tuple[TuyaBLEDevice, TuyaBLESwitch]:
+    device, coordinator, _ = build_context(hass)
+    device.initialize_with_credentials(
+        make_credentials(category="cz", product_id="plug123456")
+    )
+    device.append_functions(
+        [_function("switch_1", 1), _function("cur_power", 19, "Integer")],
+        [],
+    )
+    mapping = get_mapping_by_device(device)[0]
+    entity = TuyaBLESwitch(
+        hass, coordinator, device, get_device_product_info(device), mapping
+    )
+    entity.hass = hass
+    return device, entity
+
+
+async def test_plug_switch_sync_writes_notify_after_acceptance(
+    hass: HomeAssistant,
+) -> None:
+    """The synchronous service calls publish accepted writes the same way."""
+    _device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+
+    with patch.object(entity, "async_write_ha_state"):
+        entity.turn_on()
+        await hass.async_block_till_done()
+        assert entity.is_on is True
+
+        entity.turn_off()
+        await hass.async_block_till_done()
+        assert entity.is_on is False
+
+
+async def test_plug_switch_async_turn_off_notifies(hass: HomeAssistant) -> None:
+    """Turning a restored socket off publishes the accepted state."""
+    _device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+    with patch.object(entity, "async_write_ha_state"):
+        await entity.async_turn_on()
+        await hass.async_block_till_done()
+        assert entity.is_on is True
+
+        await entity.async_turn_off()
+        await hass.async_block_till_done()
+        assert entity.is_on is False
+
+
+async def test_plug_restore_is_skipped_for_getter_mappings(
+    hass: HomeAssistant,
+) -> None:
+    """A mapping with its own getter never takes the restored state."""
+    device, entity = _plug_entity(hass)
+    entity._mapping = replace(entity._mapping, getter=lambda _e, _p: None)
+    with patch.object(
+        entity,
+        "async_get_last_state",
+        new=AsyncMock(return_value=State("switch.plug", STATE_ON)),
+    ):
+        await entity._async_restore_state()
+
+    assert device.datapoints[1] is None

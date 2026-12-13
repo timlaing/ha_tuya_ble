@@ -171,15 +171,22 @@ def find_writable_function(
     return None
 
 
-def is_energy_plug(device: TuyaBLEDevice) -> bool:
-    """Return whether the cloud specification describes a metering socket."""
+def _energy_plug_switch(device: TuyaBLEDevice) -> TuyaBLEDeviceFunction | None:
+    """Return the switch function of a metering socket, if it has one."""
     switch = find_writable_function(device, SMART_PLUG_SWITCH_CODES)
     if switch is None or switch.type != DPType.BOOLEAN:
-        return False
-    return any(
+        return None
+    if not any(
         find_device_function(device, (code,)) is not None
         for code in SMART_PLUG_ENERGY_CODES
-    )
+    ):
+        return None
+    return switch
+
+
+def is_energy_plug(device: TuyaBLEDevice) -> bool:
+    """Return whether the cloud specification describes a metering socket."""
+    return _energy_plug_switch(device) is not None
 
 
 def get_energy_plug_mapping(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
@@ -190,10 +197,8 @@ def get_energy_plug_mapping(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]
     entities would stay unknown forever. The last state is restored after a
     restart because the socket only reports the switch when it changes.
     """
-    if not is_energy_plug(device):
-        return []
-    function = find_writable_function(device, SMART_PLUG_SWITCH_CODES)
-    if function is None or function.type != DPType.BOOLEAN:
+    function = _energy_plug_switch(device)
+    if function is None:
         return []
     return [
         TuyaBLESwitchMapping(
