@@ -326,6 +326,32 @@ def _account_matches(
     ]
 
 
+def _account_descriptor_matches(record: Mapping[str, Any]) -> bool:
+    """Return whether a record's product and category name a known descriptor."""
+    product_id = _account_string(record, "productId", "product_id")
+    category = _account_string(record, "category")
+    return bool(
+        product_id and category and category in _categories_for_product_id(product_id)
+    )
+
+
+def _account_uuid_matches(
+    records: list[Mapping[str, Any]], uuid: str
+) -> list[Mapping[str, Any]]:
+    """Keep exact UUID matches whose product resolves to a known descriptor.
+
+    Without an advertised product ID the UUID alone cannot be checked against
+    the BLE identity, so a record is only a candidate when its own product and
+    category are registered. The authenticated probe still verifies it.
+    """
+    return [
+        record
+        for record in records
+        if _account_string(record, "uuid") == uuid
+        and _account_descriptor_matches(record)
+    ]
+
+
 def _account_customer_device(record: Mapping[str, Any]) -> CustomerDevice | None:
     """Build a cloud device from allowlisted, complete account-wide fields."""
     device_id = _account_string(record, "id", "devId", "deviceId")
@@ -416,9 +442,11 @@ class HASSTuyaBLEDeviceManager:
     ) -> CustomerDevice | None:
         """Return the raw cloud device matching a decoded BLE device UUID.
 
-        An exact miss falls back to the account-wide device list when the
-        advertised product ID can be checked against a descriptor category.
-        An ambiguous home-scoped match is never handed to that fallback.
+        An exact miss falls back to the account-wide device list. With an
+        advertised product ID the candidate's product and category must agree;
+        without one, the record's own product and category must name a known
+        descriptor. An ambiguous home-scoped match is never handed to that
+        fallback.
         """
         if self._manager is None:
             await self.initialize()
@@ -440,8 +468,6 @@ class HASSTuyaBLEDeviceManager:
             return None
         if matches:
             return matches[0]
-        if product_id is None:
-            return None
         return await self._async_account_wide_device(uuid, product_id)
 
     async def get_device_credentials_by_uuid(
@@ -463,7 +489,7 @@ class HASSTuyaBLEDeviceManager:
         return _build_credentials(device)
 
     async def _async_account_wide_device(
-        self, uuid: str, product_id: str
+        self, uuid: str, product_id: str | None
     ) -> CustomerDevice | None:
         """Resolve an exact UUID miss through the authenticated account API."""
         manager = self._manager
@@ -472,12 +498,20 @@ class HASSTuyaBLEDeviceManager:
         if not callable(getattr(api, "get", None)) or repository is None:
             _LOGGER.debug("Account-wide device lookup is unavailable")
             return None
-        categories = await self._hass.async_add_executor_job(
-            _categories_for_product_id, product_id
-        )
-        if not categories:
-            _LOGGER.debug("No descriptor category matches the advertised product")
-            return None
+        categories: frozenset[str] = frozenset()
+        if product_id is None:
+            # A bound device can hide its product ID, but the exact UUID plus
+            # a registered descriptor still bounds the candidate.
+            _LOGGER.debug(
+                "No product ID advertised, matching account-wide device list by UUID"
+            )
+        else:
+            categories = await self._hass.async_add_executor_job(
+                _categories_for_product_id, product_id
+            )
+            if not categories:
+                _LOGGER.debug("No descriptor category matches the advertised product")
+                return None
         deadline = time.monotonic() + _ACCOUNT_LOOKUP_TIMEOUT
         try:
             async with asyncio.timeout(_ACCOUNT_LOOKUP_TIMEOUT):
@@ -486,6 +520,11 @@ class HASSTuyaBLEDeviceManager:
                 )
                 if record is None:
                     return None
+                _LOGGER.debug(
+                    "Account-wide device %s/%s matched UUID",
+                    _account_string(record, "productId", "product_id"),
+                    _account_string(record, "category"),
+                )
                 return await self._async_build_account_device(record, repository)
         except TimeoutError:
             self._account_lookup_failed = True
@@ -512,7 +551,7 @@ class HASSTuyaBLEDeviceManager:
         self,
         api: Any,
         uuid: str,
-        product_id: str,
+        product_id: str | None,
         categories: frozenset[str],
         deadline: float,
     ) -> Mapping[str, Any] | None:
@@ -542,7 +581,11 @@ class HASSTuyaBLEDeviceManager:
                 self._account_lookup_failed = True
                 _LOGGER.debug("Account-wide device list exceeded the record cap")
                 return None
-            matches.extend(_account_matches(records, uuid, product_id, categories))
+            matches.extend(
+                _account_uuid_matches(records, uuid)
+                if product_id is None
+                else _account_matches(records, uuid, product_id, categories)
+            )
             if (
                 len({
                     _account_string(record, "id", "devId", "deviceId")
