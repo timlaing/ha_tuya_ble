@@ -10,19 +10,32 @@ import logging
 from typing import Any
 
 from homeassistant.components.switch import (
+    SwitchDeviceClass,
     SwitchEntity,
     SwitchEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN
+from .const import DOMAIN, SMART_PLUG_CATEGORIES, DPCode
 from .device_registry import EntityDescriptor, get_registry
-from .devices import TuyaBLECoordinator, TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
-from .tuya_ble import TuyaBLEDataPoint, TuyaBLEDataPointType, TuyaBLEDevice
+from .devices import (
+    TuyaBLECoordinator,
+    TuyaBLEData,
+    TuyaBLEEntity,
+    TuyaBLEProductInfo,
+    TuyaBLERestoreEntity,
+)
+from .tuya_ble import (
+    DPType,
+    TuyaBLEDataPoint,
+    TuyaBLEDataPointType,
+    TuyaBLEDevice,
+    TuyaBLEDeviceFunction,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +49,18 @@ TuyaBLESwitchIsAvailable = Callable[["TuyaBLESwitch", TuyaBLEProductInfo], bool]
 
 TuyaBLESwitchSetter = Callable[["TuyaBLESwitch", TuyaBLEProductInfo, bool], None] | None
 TuyaBLESwitchPulse = Callable[[TuyaBLEEntity, int], float | None]
+
+# Data points that identify a socket with energy metering. The cloud
+# specification of such a device always carries the switch plus at least one
+# metering code, whichever product id it is sold under, so support can be
+# resolved from the device itself instead of a per-product table.
+SMART_PLUG_SWITCH_CODES: tuple[DPCode, ...] = (DPCode.SWITCH_1, DPCode.SWITCH)
+SMART_PLUG_ENERGY_CODES: tuple[DPCode, ...] = (
+    DPCode.CUR_POWER,
+    DPCode.CUR_VOLTAGE,
+    DPCode.CUR_CURRENT,
+    DPCode.ADD_ELE,
+)
 
 
 @dataclass
@@ -51,6 +76,7 @@ class TuyaBLESwitchMapping:
     getter: TuyaBLESwitchGetter = None
     setter: TuyaBLESwitchSetter = None
     pulse_duration: TuyaBLESwitchPulse | None = None
+    restore: bool = False
 
 
 @dataclass
@@ -82,6 +108,7 @@ def _build_switch_mapping(desc: EntityDescriptor) -> TuyaBLESwitchMapping:
         "dp_id": desc.dp_id,
         "description": _switch_description(desc),
         "force_add": desc.force_add,
+        "restore": desc.restore,
     }
     if (bitmap_mask := desc.extra.get("bitmap_mask")) is not None:
         kwargs["bitmap_mask"] = bitmap_mask
@@ -119,6 +146,73 @@ def _build_mapping() -> dict[str, TuyaBLECategorySwitchMapping]:
 mapping: dict[str, TuyaBLECategorySwitchMapping] = _build_mapping()
 
 
+def find_device_function(
+    device: TuyaBLEDevice, codes: tuple[DPCode, ...]
+) -> TuyaBLEDeviceFunction | None:
+    """Return the first declared function for *codes*, writable or read-only."""
+    for code in codes:
+        function = device.function.get(code) or device.status_range.get(code)
+        if function is not None:
+            return function
+    return None
+
+
+def find_writable_function(
+    device: TuyaBLEDevice,
+    codes: tuple[DPCode, ...],
+    dp_type: DPType | None = None,
+) -> TuyaBLEDeviceFunction | None:
+    """Return the first writable function for *codes* of the given type."""
+    for code in codes:
+        function = device.function.get(code)
+        if function is not None and (dp_type is None or function.type == dp_type):
+            return function
+    return None
+
+
+def _energy_plug_switch(device: TuyaBLEDevice) -> TuyaBLEDeviceFunction | None:
+    """Return the switch function of a metering socket, if it has one."""
+    switch = find_writable_function(device, SMART_PLUG_SWITCH_CODES, DPType.BOOLEAN)
+    if switch is None:
+        return None
+    if not any(
+        find_device_function(device, (code,)) is not None
+        for code in SMART_PLUG_ENERGY_CODES
+    ):
+        return None
+    return switch
+
+
+def is_energy_plug(device: TuyaBLEDevice) -> bool:
+    """Return whether the cloud specification describes a metering socket."""
+    return _energy_plug_switch(device) is not None
+
+
+def get_energy_plug_mapping(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
+    """Expose the primary switch of a socket described by its cloud spec.
+
+    Only the switch is exposed: metering data points act as identifiers
+    here, so metering entities are not created. The last state is restored
+    after a restart because the socket only reports the switch when it
+    changes.
+    """
+    function = _energy_plug_switch(device)
+    if function is None:
+        return []
+    return [
+        TuyaBLESwitchMapping(
+            dp_id=function.dp_id,
+            description=SwitchEntityDescription(
+                key="switch",
+                device_class=SwitchDeviceClass.OUTLET,
+                icon="mdi:power-socket",
+            ),
+            dp_type=TuyaBLEDataPointType.DT_BOOL,
+            restore=True,
+        )
+    ]
+
+
 def get_mapping_by_device(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
     """Return the switch mappings for a given device."""
     category = mapping.get(device.category)
@@ -129,10 +223,13 @@ def get_mapping_by_device(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
         if category.mapping is not None:
             return category.mapping
         return []
-    return []
+    if device.category not in SMART_PLUG_CATEGORIES:
+        return []
+    return get_energy_plug_mapping(device)
 
 
-class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
+# pylint: disable-next=too-many-ancestors
+class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
     """Representation of a Tuya BLE Switch."""
 
     def __init__(
@@ -145,6 +242,61 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
     ) -> None:
         super().__init__(hass, coordinator, device, product, switch_mapping.description)
         self._mapping = switch_mapping
+        self._attr_restore = switch_mapping.restore
+        # (state shown while a write is pending, device report counter then)
+        self._pending_accepted: tuple[bool, int] | None = None
+
+    @property
+    def _restore_dp_id(self) -> int:
+        """Return the data point id whose presence supersedes a restored state."""
+        return self._mapping.dp_id
+
+    async def _async_restore_state(self) -> None:
+        """Restore the last switch state while the device has reported none."""
+        if self._mapping.getter is not None or self._mapping.bitmap_mask:
+            return
+        last_state = await self.async_get_last_state()
+        if last_state is None or last_state.state not in (STATE_ON, STATE_OFF):
+            return
+        self.device.datapoints.get_or_create(
+            self._mapping.dp_id,
+            TuyaBLEDataPointType.DT_BOOL,
+            last_state.state == STATE_ON,
+        )
+
+    async def _async_write_and_notify(self, value: bool) -> None:
+        """Write a restored-state switch DP and publish the accepted state.
+
+        Sockets may not report the switch back over Bluetooth, so the entity
+        state is written once the write has been accepted. While the write
+        is pending the entity keeps showing the last accepted state (see
+        ``is_on``); a failed write republishes that state after the
+        datapoint rollback so the display never sticks on the unconfirmed
+        value.
+        """
+        # Initialise a missing datapoint off, not at the requested value:
+        # set_value snapshots the current value for rollback, so a failed
+        # first write must leave the switch off rather than at the value
+        # that was never confirmed by the device.
+        datapoint = self.device.datapoints.get_or_create(
+            self._mapping.dp_id,
+            TuyaBLEDataPointType.DT_BOOL,
+            False,
+        )
+        pending = self._pending_accepted
+        if pending is None:
+            pending = (bool(datapoint.value), datapoint.report_revision)
+            self._pending_accepted = pending
+        try:
+            await datapoint.set_value(value)
+        except Exception:
+            if self._pending_accepted is pending:
+                self._pending_accepted = None
+            self.async_write_ha_state()
+            raise
+        if self._pending_accepted is pending:
+            self._pending_accepted = None
+        self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool:
@@ -156,6 +308,14 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
         datapoint = self.device.datapoints[self._mapping.dp_id]
         if not datapoint:
             return False
+        # While a write is pending, show the last accepted state unless the
+        # device reported in the meantime (report_revision only advances on
+        # device reports, not on the optimistic local write).
+        if (
+            self._pending_accepted is not None
+            and datapoint.report_revision == self._pending_accepted[1]
+        ):
+            return self._pending_accepted[0]
         if (
             datapoint.dp_type
             in [TuyaBLEDataPointType.DT_RAW, TuyaBLEDataPointType.DT_BITMAP]
@@ -236,6 +396,9 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
         if self._mapping.bitmap_mask:
             self._write_bitmap(lambda v, m: v | m)
             return
+        if self._mapping.restore:
+            self.hass.create_task(self._async_write_and_notify(True))
+            return
         datapoint = self.device.datapoints.get_or_create(
             self._mapping.dp_id,
             TuyaBLEDataPointType.DT_BOOL,
@@ -253,6 +416,9 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
 
         if self._mapping.bitmap_mask:
             self._write_bitmap(lambda v, m: v & ~m)
+            return
+        if self._mapping.restore:
+            self.hass.create_task(self._async_write_and_notify(False))
             return
         datapoint = self.device.datapoints.get_or_create(
             self._mapping.dp_id,
@@ -272,6 +438,9 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
         if self._mapping.bitmap_mask:
             self._write_bitmap(lambda v, m: v | m)
             return
+        if self._mapping.restore:
+            self.hass.create_task(self._async_write_and_notify(True))
+            return
         datapoint = self.device.datapoints.get_or_create(
             self._mapping.dp_id,
             TuyaBLEDataPointType.DT_BOOL,
@@ -290,6 +459,9 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
         if self._mapping.bitmap_mask:
             self._write_bitmap(lambda v, m: v & ~m)
             return
+        if self._mapping.restore:
+            self.hass.create_task(self._async_write_and_notify(False))
+            return
         datapoint = self.device.datapoints.get_or_create(
             self._mapping.dp_id,
             TuyaBLEDataPointType.DT_BOOL,
@@ -306,6 +478,7 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
         return result
 
 
+# pylint: disable-next=too-many-ancestors
 class TuyaBLEPulseSwitch(TuyaBLESwitch):
     """Control a channel with either a persistent switch or a timed press."""
 

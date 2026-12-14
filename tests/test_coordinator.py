@@ -567,6 +567,46 @@ def test_unmapped_dp_for_unknown_product(
     assert "Unmapped DP id=1 type=DT_BOOL raw=01 decoded=True" in caplog.text
 
 
+def test_cloud_spec_socket_dp_is_not_unknown_product(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A cloud-spec socket's switch DP is mapped even without a descriptor."""
+    device = make_device()
+    device.initialize_with_credentials(
+        make_credentials(category="cz", product_id="plug123456")
+    )
+    device.append_functions(
+        [
+            {
+                "code": "switch_1",
+                "dp_id": 1,
+                "type": "Boolean",
+                "values": "{}",
+            },
+            {
+                "code": "cur_power",
+                "dp_id": 19,
+                "type": "Integer",
+                "values": "{}",
+            },
+        ],
+        [],
+    )
+    coordinator = TuyaBLECoordinator(hass, device)
+
+    caplog.set_level(logging.DEBUG)
+    coordinator._async_handle_update(
+        _receive(device, 1, TuyaBLEDataPointType.DT_BOOL, True, b"\x01")
+    )
+    coordinator._async_handle_update(
+        _receive(device, 19, TuyaBLEDataPointType.DT_VALUE, 100, b"\x64")
+    )
+
+    assert "unknown product" not in caplog.text
+    assert "Unmapped DP id=1 " not in caplog.text
+    assert "Unmapped DP id=19 " in caplog.text
+
+
 def test_unmapped_report_is_skipped_when_debug_disabled(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine, Iterator
+from collections.abc import Coroutine, Iterator, Mapping
 from dataclasses import dataclass, replace
 import logging
 import time
@@ -67,6 +67,7 @@ from .const import (
     CONF_TOKEN_INFO,
     CONF_USER_CODE,
     DOMAIN,
+    SMART_PLUG_CATEGORIES,
     TUYA_RESPONSE_CODE,
     TUYA_RESPONSE_MSG,
 )
@@ -98,6 +99,31 @@ def _forced_classic_login(category: str | None, product_id: str | None) -> bool:
         return False
     device = get_registry().get(category, product_id)
     return device is not None and device.security_mode is SecurityMode.CLASSIC
+
+
+def _probe_expected_dp_ids(
+    credentials: TuyaBLEDeviceCredentials,
+) -> frozenset[int]:
+    """Return the DP ids an authenticated probe reports must include.
+
+    Descriptor products use their mapped ids. A product without a descriptor
+    (for example a socket resolved from its cloud specification) falls back
+    to the DP ids that specification declares.
+    """
+    mapped = get_mapped_dp_ids(credentials.category, credentials.product_id)
+    if mapped or credentials.category not in SMART_PLUG_CATEGORIES:
+        return mapped
+    dp_ids: set[int] = set()
+    for entry in (
+        *(credentials.functions or []),
+        *(credentials.status_range or []),
+    ):
+        if not isinstance(entry, Mapping):
+            continue
+        dp_id = entry.get("dp_id")
+        if isinstance(dp_id, int) and not isinstance(dp_id, bool) and dp_id > 0:
+            dp_ids.add(dp_id)
+    return frozenset(dp_ids)
 
 
 PROBE_MAX_CANDIDATES = 10
@@ -814,7 +840,7 @@ class TuyaBLEConfigFlow(
         credentials: TuyaBLEDeviceCredentials,
     ) -> tuple[ProbeOutcome | None, str | None]:
         """Try each distinct pairing UUID, advancing after every probe failure."""
-        expected = get_mapped_dp_ids(credentials.category, credentials.product_id)
+        expected = _probe_expected_dp_ids(credentials)
         if not expected:
             return None, None
         failure = ProbeOutcome.REJECTED
@@ -899,7 +925,7 @@ class TuyaBLEConfigFlow(
                 discovery.device,
                 discovery.advertisement,
                 with_descriptor_handshake(credentials),
-                get_mapped_dp_ids(credentials.category, credentials.product_id),
+                _probe_expected_dp_ids(credentials),
                 stages=stages,
                 legacy_login=_forced_classic_login(
                     credentials.category, credentials.product_id
@@ -938,7 +964,7 @@ class TuyaBLEConfigFlow(
                 discovery.device,
                 discovery.advertisement,
                 credentials,
-                get_mapped_dp_ids(credentials.category, credentials.product_id),
+                _probe_expected_dp_ids(credentials),
                 stages=stages,
             )
             self._abort_if_flow_removed()

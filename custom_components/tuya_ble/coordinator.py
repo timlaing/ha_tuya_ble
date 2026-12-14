@@ -338,10 +338,20 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._dp_classification is None:
             category = self.device.category
             product_id = self.device.product_id
-            self._dp_classification = (
-                get_registry().get(category, product_id) is not None,
-                get_mapped_dp_ids(category, product_id),
-            )
+            known_product = get_registry().get(category, product_id) is not None
+            mapped = set(get_mapped_dp_ids(category, product_id))
+            if not known_product:
+                # A cloud-spec socket has no descriptor, but its switch
+                # entity still maps a data point; do not report that data
+                # point as belonging to an unknown product. Deferred
+                # import: switch.py imports this module via devices.py.
+                # pylint: disable-next=import-outside-toplevel
+                from .switch import get_mapping_by_device
+
+                cloud_mappings = get_mapping_by_device(self.device)
+                mapped.update(mapping.dp_id for mapping in cloud_mappings)
+                known_product = bool(cloud_mappings)
+            self._dp_classification = (known_product, frozenset(mapped))
         return self._dp_classification
 
     def _log_unmapped_dp(self, updates: list[TuyaBLEDataPoint]) -> None:
