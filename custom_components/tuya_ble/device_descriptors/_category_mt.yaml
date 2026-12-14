@@ -1,0 +1,48 @@
+entities:
+  sensor:
+    - dp_id: 25
+      translation_key: seat_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+    - dp_id: 17
+      translation_key: water_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+  select:
+    - dp_id: 111
+      translation_key: seat_temperature_level
+      icon: mdi:thermometer
+      dp_type: 4
+      options:
+        - normal
+        - "33"
+        - "37"
+        - "40"
+    - dp_id: 113
+      translation_key: water_temperature_level
+      icon: mdi:water-thermometer
+      dp_type: 4
+      options:
+        - normal
+        - "33"
+        - "37"
+        - "40"
+  switch:
+    - dp_id: 1
+      translation_key: switch
+      icon: mdi:power
+    - dp_id: 6
+      translation_key: deodorization
+      icon: mdi:air-filter
+    - dp_id: 8
+      translation_key: night_light
+      icon: mdi:lightbulb-night
+    - dp_id: 10
+      translation_key: economy_mode
+      icon: mdi:leaf
+    - dp_id: 11
+      translation_key: auto_lid
+      icon: mdi:toilet
+      entity_category: config
