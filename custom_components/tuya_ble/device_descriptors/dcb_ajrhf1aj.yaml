@@ -289,3 +289,4 @@ entities:
       entity_category: config
 device_name: PARKSIDE Smart battery 8Ah
 model_name: ajrhf1aj
+security_mode: classic

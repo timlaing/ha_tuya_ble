@@ -1529,6 +1529,10 @@ def test_product_security_mode_is_loaded() -> None:
         ("cl", "dmpnppa5"),
         ("kg", "riecov42"),
         ("szjqr", "xhf790if"),
+        ("dcb", "ajrhf1aj"),
+        ("dcb", "fay1puxy"),
+        ("dcb", "r04rvmaq"),
+        ("dcb", "fab74vxu"),
     ],
 )
 def test_legacy_key_products_force_classic_login(

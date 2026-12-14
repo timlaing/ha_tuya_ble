@@ -306,3 +306,4 @@ entities:
       entity_category: config
 device_name: PARKSIDE Smart battery 8Ah
 model_name: r04rvmaq
+security_mode: classic
