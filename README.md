@@ -310,7 +310,7 @@ The integration supports a broad range of Tuya BLE devices across the following 
 | Window cleaning robots (`ccjqr`)         | CHYW200.ABIR window cleaner                                                                                                            |
 | Water meters (`slj`)                     | RESTMO FML026A Bluetooth water meter                                                                                                   |
 | Aroma diffusers (`jsq`)                  | Dituo DT-T2190A aroma diffuser                                                                                                         |
-| Cooking thermometers (`swtz`)            | GRILLMEISTER / SK-T100, BTH08 meat thermometers                                                                                        |
+| Cooking thermometers (`swtz`)            | GRILLMEISTER / SK-T100, [BTH08](docs/devices/bth08.md) meat thermometers                                                               |
 | Robot mowers (`gcj`)                     | PARKSIDE PAMRC 250 A1 (BT) City robot mower                                                                                            |
 
 Category codes are Tuya's, and several of them do not mean what their name suggests — `kg` is
