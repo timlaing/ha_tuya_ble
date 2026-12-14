@@ -38,6 +38,10 @@ class TuyaBLEBinarySensorMapping:
     dp_type: TuyaBLEDataPointType | None = None
     getter: Callable[[TuyaBLEBinarySensor], None] | None = None
     is_available: TuyaBLEBinarySensorIsAvailable = None
+    # Bit within a bitmap datapoint; None reads the whole payload as a bool.
+    bit: int | None = None
+    # Stay unknown until the datapoint is reported in the current session.
+    require_current_report: bool = False
 
 
 @dataclass
@@ -79,6 +83,8 @@ def _build_binary_sensor_mapping(
         ),
         getter=desc.resolved_handler("read"),
         is_available=desc.resolved_handler("when"),
+        bit=desc.extra.get("bit"),
+        require_current_report=bool(desc.extra.get("require_current_report", False)),
     )
 
 
@@ -144,13 +150,29 @@ class TuyaBLEBinarySensor(TuyaBLEEntity, BinarySensorEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Read the mapped datapoint and update the binary state."""
-        if self._mapping.getter is not None:
+        if self._mapping.require_current_report and not (
+            self._coordinator.has_current_datapoint(self._mapping.dp_id)
+        ):
+            self._attr_is_on = None
+        elif self._mapping.getter is not None:
             self._mapping.getter(self)
         else:
             datapoint = self.device.datapoints[self._mapping.dp_id]
             if datapoint:
-                self._attr_is_on = to_bool(datapoint.value)
+                self._attr_is_on = self._read_value(datapoint.value)
         self.async_write_ha_state()
+
+    def _read_value(self, value: bytes | bool | float | int | str) -> bool:
+        """Read the mapped bit of a bitmap payload, or the whole value."""
+        bit = self._mapping.bit
+        if bit is None:
+            return to_bool(value)
+        if isinstance(value, (bytes, bytearray)):
+            byte_index, bit_index = divmod(bit, 8)
+            return byte_index < len(value) and bool(value[byte_index] >> bit_index & 1)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return bool(value >> bit & 1)
+        return False
 
     @property
     def available(self) -> bool:

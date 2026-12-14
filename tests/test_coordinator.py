@@ -370,6 +370,26 @@ async def test_disconnect_schedules_delayed_transition(
     await coordinator.async_shutdown()
 
 
+async def test_disconnect_notifies_after_session_reset_within_grace(
+    hass: HomeAssistant,
+) -> None:
+    """A kept-open disconnect notifies once, clears session reports, keeps grace."""
+    coordinator, _ = _make_coord(hass)
+    coordinator._async_handle_connect()
+    coordinator._received_datapoints.add(22)
+    updates: list[bool] = []
+    coordinator.async_add_listener(lambda: updates.append(True))
+
+    coordinator._async_handle_disconnect()
+
+    assert updates == [True]
+    assert coordinator._received_datapoints == set()
+    assert coordinator.has_current_datapoint(22) is False
+    assert coordinator.connected is True
+    assert coordinator._unsub_disconnect is not None
+    await coordinator.async_shutdown()
+
+
 async def test_second_disconnect_is_skipped(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:

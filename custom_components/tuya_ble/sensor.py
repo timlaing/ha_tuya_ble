@@ -95,6 +95,9 @@ class TuyaBLESensorMapping:
     coefficient: float = 1.0
     icons: list[str] | None = None
     unit_dp_id: int | None = None
+    # Keep the unit in effect at this reading's report instead of following
+    # later unit-only reports until this datapoint reports again.
+    retain_unit_at_report: bool = False
     is_available: TuyaBLESensorIsAvailable = None
     # Descriptor-only fields (such as active_dp_id) for the read handler.
     handler_options: dict[str, Any] = field(default_factory=dict)
@@ -165,6 +168,7 @@ def _build_sensor_mapping(
         coefficient=desc.coefficient,
         icons=desc.extra.get("icons"),
         unit_dp_id=desc.extra.get("unit_dp_id"),
+        retain_unit_at_report=bool(desc.extra.get("retain_unit_at_report", False)),
         is_available=desc.resolved_handler("when"),
         handler_options=dict(desc.extra),
         repeat_reports=desc.repeat_reports,
@@ -238,6 +242,10 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         self._attr_restore = sensor_mapping.restore
         # Per-entity scratch state owned by the read handler.
         self.handler_state: dict[str, Any] = {}
+        # Unit captured with the reading at its own datapoint's last report,
+        # so a later unit-only report cannot relabel the cached value.
+        self._report_unit: str | None = None
+        self._report_unit_revision: int | None = None
 
     @property
     def dp_id(self) -> int:
@@ -272,7 +280,7 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        """Return the unit the device last reported it is measuring in.
+        """Return the unit in effect when the current reading was reported.
 
         Devices that expose a °C/°F select send their temperature in whichever
         unit the user chose there, so the declared unit only holds while the
@@ -281,16 +289,49 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
         count: a unit change that is still being sent is applied to the
         datapoint optimistically, and must not relabel the current reading.
         Until the device reports a unit, the declared unit is used.
+
+        Mappings that opt into retaining the unit keep the captured unit
+        until this sensor's own datapoint reports again, so a unit-only
+        report cannot relabel the cached value under the new unit.
         """
-        if self._mapping.unit_dp_id is None:
+        unit_dp_id = self._mapping.unit_dp_id
+        if unit_dp_id is None:
             return super().native_unit_of_measurement
-        datapoint = self.device.datapoints[self._mapping.unit_dp_id]
+        if (
+            self._mapping.retain_unit_at_report
+            and self._report_unit_revision is not None
+        ):
+            return self._report_unit
+        return self._live_reported_unit(unit_dp_id)
+
+    def _live_reported_unit(self, unit_dp_id: int) -> str | None:
+        """Return the unit the device last reported, or the declared unit."""
+        datapoint = self.device.datapoints[unit_dp_id]
         reported = datapoint.reported_value if datapoint is not None else None
         if not isinstance(reported, int):
             return super().native_unit_of_measurement
         if reported == 0:
             return UnitOfTemperature.CELSIUS
         return UnitOfTemperature.FAHRENHEIT
+
+    def _capture_report_unit(self, datapoint: TuyaBLEDataPoint) -> None:
+        """Retain the current unit alongside a fresh reading of this sensor."""
+        if not self._mapping.retain_unit_at_report:
+            return
+        unit_dp_id = self._mapping.unit_dp_id
+        unit_datapoint = (
+            self.device.datapoints[unit_dp_id] if unit_dp_id is not None else None
+        )
+        if unit_datapoint is None or unit_datapoint.reported_value is None:
+            # No unit has been reported yet, so the declared fallback unit
+            # is not retained: the first unit report still applies.
+            return
+        revision = datapoint.report_revision
+        if revision == self._report_unit_revision:
+            return
+        assert unit_dp_id is not None  # A reported unit datapoint implies one.
+        self._report_unit = self._live_reported_unit(unit_dp_id)
+        self._report_unit_revision = revision
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
@@ -436,6 +477,7 @@ class TuyaBLESensor(TuyaBLERestoreEntity, SensorEntity):
     @callback
     def _update_from_datapoint(self, datapoint: TuyaBLEDataPoint) -> None:
         """Update attributes from a datapoint based on its type."""
+        self._capture_report_unit(datapoint)
         if datapoint.dp_type == TuyaBLEDataPointType.DT_ENUM:
             self._update_enum_value(datapoint)
         elif datapoint.dp_type == TuyaBLEDataPointType.DT_VALUE:

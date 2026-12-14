@@ -57,6 +57,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Reports are visible only during their synchronous listener dispatch.
         self.last_updates: tuple[TuyaBLEDataPoint, ...] = ()
         self.report_generation = 0
+        self._received_datapoints: set[int] = set()
         device.register_connected_callback(self._async_handle_connect)
         device.register_callback(self._async_handle_update)
         device.register_disconnected_callback(self._async_handle_disconnect)
@@ -292,9 +293,14 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             exception,
         )
 
+    def has_current_datapoint(self, dp_id: int) -> bool:
+        """Return whether *dp_id* was reported in the current link session."""
+        return dp_id in self._received_datapoints
+
     @callback
     def _async_handle_update(self, updates: list[TuyaBLEDataPoint]) -> None:
         """Broadcast coordinator listeners and fire fingerbot button events."""
+        self._received_datapoints.update(update.dp_id for update in updates)
         self._async_handle_connect()
         self.last_updates = tuple(updates)
         try:
@@ -416,10 +422,13 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         # Availability is delayed, but event baselines belong to the BLE session.
         self.report_generation += 1
+        self._received_datapoints.clear()
         self.last_updates = ()
         self._linked = False
+        # Session-scoped state is stale from this moment, so listeners must
+        # re-read it now; the delayed availability transition below is kept.
+        self.async_update_listeners()
         if not self.device.keep_connection:
-            self.async_update_listeners()
             return
         if self._unsub_disconnect is None:
             delay: float = SET_DISCONNECTED_DELAY
