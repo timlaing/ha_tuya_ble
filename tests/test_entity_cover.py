@@ -670,6 +670,19 @@ async def test_work_state_is_ignored_without_a_direction_report(
     assert not entity.is_closing
 
 
+async def test_work_state_does_not_invent_movement_at_an_end_stop(
+    hass: HomeAssistant,
+) -> None:
+    """A directionless control report at an end stop is settled, work state aside."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(
+        hass, device, coordinator, make_product_info(cover_work_state=7)
+    )
+    _report_position(entity, device, 100, 3, 0)
+    assert not entity.is_opening
+    assert not entity.is_closing
+
+
 async def test_work_state_does_not_override_a_control_direction(
     hass: HomeAssistant,
 ) -> None:
