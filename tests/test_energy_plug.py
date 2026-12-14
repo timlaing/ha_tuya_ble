@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Coroutine
 from dataclasses import replace
 import json
-from unittest.mock import AsyncMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
 from bleak.exc import BleakError
 from homeassistant.components.switch import SwitchDeviceClass
@@ -215,30 +217,30 @@ async def test_plug_switch_write_notifies_after_acceptance(
 async def test_failed_plug_write_rolls_back_without_notifying(
     hass: HomeAssistant,
 ) -> None:
-    """A rejected write restores the old state and stays silent."""
-    device, coordinator, _ = build_context(hass)
-    device.initialize_with_credentials(
-        make_credentials(category="cz", product_id="plug123456")
-    )
-    device.append_functions(
-        [_function("switch_1", 1), _function("cur_power", 19, "Integer")],
-        [],
-    )
-    mapping = get_mapping_by_device(device)[0]
-    entity = TuyaBLESwitch(
-        hass, coordinator, device, get_device_product_info(device), mapping
-    )
+    """A rejected first On leaves the switch off and stays silent."""
+    device, entity = _plug_entity(hass)
     await entity.async_added_to_hass()
-    datapoint = device.datapoints.get_or_create(1, TuyaBLEDataPointType.DT_BOOL, False)
+    created: list[Coroutine[Any, Any, None]] = []
+
+    def capture(coro: Coroutine[Any, Any, None]) -> Mock:
+        created.append(coro)
+        return Mock()
+
     with (
         patch.object(
             device, "send_datapoints", new=AsyncMock(side_effect=BleakError("down"))
         ),
         patch.object(entity, "async_write_ha_state") as write_state,
-        pytest.raises(BleakError),
+        patch.object(hass, "create_task", side_effect=capture),
     ):
-        await datapoint.set_value(True)
+        await entity.async_turn_on()
 
+        assert len(created) == 1
+        with pytest.raises(BleakError):
+            await created[0]
+
+    datapoint = device.datapoints[1]
+    assert datapoint is not None
     assert datapoint.value is False
     assert entity.is_on is False
     write_state.assert_not_called()
@@ -268,28 +270,34 @@ async def test_plug_switch_sync_writes_notify_after_acceptance(
     _device, entity = _plug_entity(hass)
     await entity.async_added_to_hass()
 
-    with patch.object(entity, "async_write_ha_state"):
+    with patch.object(entity, "async_write_ha_state") as write_state:
         entity.turn_on()
         await hass.async_block_till_done()
         assert entity.is_on is True
+        write_state.assert_called()
+        write_state.reset_mock()
 
         entity.turn_off()
         await hass.async_block_till_done()
         assert entity.is_on is False
+        write_state.assert_called()
 
 
 async def test_plug_switch_async_turn_off_notifies(hass: HomeAssistant) -> None:
     """Turning a restored socket off publishes the accepted state."""
     _device, entity = _plug_entity(hass)
     await entity.async_added_to_hass()
-    with patch.object(entity, "async_write_ha_state"):
+    with patch.object(entity, "async_write_ha_state") as write_state:
         await entity.async_turn_on()
         await hass.async_block_till_done()
         assert entity.is_on is True
+        write_state.assert_called()
+        write_state.reset_mock()
 
         await entity.async_turn_off()
         await hass.async_block_till_done()
         assert entity.is_on is False
+        write_state.assert_called()
 
 
 async def test_plug_restore_is_skipped_for_getter_mappings(

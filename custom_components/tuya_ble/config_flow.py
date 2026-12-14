@@ -67,6 +67,7 @@ from .const import (
     CONF_TOKEN_INFO,
     CONF_USER_CODE,
     DOMAIN,
+    SMART_PLUG_CATEGORIES,
     TUYA_RESPONSE_CODE,
     TUYA_RESPONSE_MSG,
 )
@@ -110,7 +111,7 @@ def _probe_expected_dp_ids(
     to the DP ids that specification declares.
     """
     mapped = get_mapped_dp_ids(credentials.category, credentials.product_id)
-    if mapped or credentials.category not in {"cz", "pc", "tdq"}:
+    if mapped or credentials.category not in SMART_PLUG_CATEGORIES:
         return mapped
     dp_ids: set[int] = set()
     for entry in (

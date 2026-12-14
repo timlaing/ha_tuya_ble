@@ -27,6 +27,7 @@ __all__ = [
     "CONF_TOKEN_INFO",
     "CONF_USER_CODE",
     "DPType",
+    "SMART_PLUG_CATEGORIES",
     "TUYA_CLIENT_ID",
     "TUYA_RESPONSE_CODE",
     "TUYA_RESPONSE_MSG",
@@ -37,6 +38,11 @@ __all__ = [
 ]
 
 DOMAIN: Final = "tuya_ble"
+
+# Documented socket categories. The generic socket mapping is deliberately
+# kept to these so a heater or fan with metering data points is not made an
+# outlet.
+SMART_PLUG_CATEGORIES: Final = frozenset({"cz", "pc", "tdq"})
 
 DEVICE_METADATA_UUIDS: Final = "uuids"
 

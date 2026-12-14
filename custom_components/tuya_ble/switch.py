@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, DPCode
+from .const import DOMAIN, SMART_PLUG_CATEGORIES, DPCode
 from .device_registry import EntityDescriptor, get_registry
 from .devices import (
     TuyaBLECoordinator,
@@ -61,9 +61,6 @@ SMART_PLUG_ENERGY_CODES: tuple[DPCode, ...] = (
     DPCode.CUR_CURRENT,
     DPCode.ADD_ELE,
 )
-# Documented socket categories. The generic mapping is deliberately kept to
-# these so a heater or fan with metering data points is not made an outlet.
-SMART_PLUG_CATEGORIES: frozenset[str] = frozenset({"cz", "pc", "tdq"})
 
 
 @dataclass
@@ -270,10 +267,14 @@ class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
         state is written once the write has been accepted. A failed write
         raises from the datapoint rollback path and publishes nothing.
         """
+        # Initialise a missing datapoint off, not at the requested value:
+        # set_value snapshots the current value for rollback, so a failed
+        # first write must leave the switch off rather than at the value
+        # that was never confirmed by the device.
         datapoint = self.device.datapoints.get_or_create(
             self._mapping.dp_id,
             TuyaBLEDataPointType.DT_BOOL,
-            value,
+            False,
         )
         await datapoint.set_value(value)
         self.async_write_ha_state()
