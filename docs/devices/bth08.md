@@ -2,6 +2,8 @@
 
 Ported from [ha-tuya-ble/ha_tuya_ble#372](https://github.com/ha-tuya-ble/ha_tuya_ble/pull/372).
 Descriptor: `custom_components/tuya_ble/device_descriptors/swtz_o3nnpkat.yaml`.
+See also [Supported devices](../../SUPPORTED_DEVICES.md) and the
+[category summary](../../README.md#supported-device-categories).
 
 ## Controls and readings
 
