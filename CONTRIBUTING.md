@@ -253,19 +253,15 @@ Before submitting a PR, run the full check suite:
 
 All prek hooks and tests must pass before submitting.
 
-### Keeping prek dependencies in sync
+### Dependency lists
 
-The `mypy` and `pylint` hooks in `.pre-commit-config.yaml` use `additional_dependencies` generated from the requirements files. These blocks are marked with `# BEGIN GENERATED REQUIREMENTS` / `# END GENERATED REQUIREMENTS` and are managed by `scripts/sync_prek_deps.py`:
+`requirements.txt` and `requirements-dev.txt` are the single hand-maintained dependency lists — there is no second copy to keep in sync. `pyproject.toml` loads them dynamically (runtime dependencies; the `dev` extra), and the `mypy`, `pylint`, and `pytest` hooks in `.pre-commit-config.yaml` run in isolated prek environments carrying `uv`, layering the dev extra on ephemerally:
 
 ```sh
-# Regenerate the dependency blocks
-.venv/bin/python scripts/sync_prek_deps.py requirements.txt requirements-dev.txt
-
-# Check without modifying (run automatically by the `check-prek-deps` prek hook)
-.venv/bin/python scripts/sync_prek_deps.py --check requirements.txt requirements-dev.txt
+uv run --active --with "{config_dir}[dev]" pytest
 ```
 
-After changing `requirements*.txt`, re-run the sync so the generated blocks stay up to date — the `check-prek-deps` hook fails otherwise.
+Ruff and yamllint use their upstream hook repos; keep those hook `rev`s in step with the `ruff`/`yamllint` pins in `requirements-dev.txt`. Bump the Home Assistant pins (`homeassistant`, `pytest-homeassistant[bluetooth]`, and the component requirements) together — see the header of `requirements-dev.txt`.
 
 ## PR process
 

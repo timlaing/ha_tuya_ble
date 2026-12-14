@@ -17,12 +17,11 @@ Set up with `python3 -m venv .venv && . .venv/bin/activate && pip install -r req
 .venv/bin/python -m pytest --cov=custom_components.tuya_ble --cov-branch --cov-report=term-missing
 .venv/bin/prek run --all-files                          # full check set; never use pre-commit directly
 .venv/bin/prek run --hook-stage manual pytest --all-files
-.venv/bin/python scripts/sync_prek_deps.py requirements.txt requirements-dev.txt
 ```
 
 `pyproject.toml`: `testpaths=["tests"]`, `asyncio_mode="auto"`, `addopts` include `--disable-socket --allow-unix-socket --timeout=2`. CI (`.github/workflows/test.yml`) gates on `--cov-fail-under=90` overall; the per-file target is >90% line / ~100% branch coverage of `custom_components/tuya_ble` — add tests until each modified file meets it.
 
-`mypy`/`pylint` hook dependencies come from generated `# BEGIN GENERATED REQUIREMENTS` blocks in `.pre-commit-config.yaml`, maintained by `scripts/sync_prek_deps.py` (idempotent, prettier-compatible); `check-prek-deps` fails on drift. `scripts/` is outside `custom_components/`, so coverage thresholds do not apply to it. Manual hook `python-typing-update` modernizes typing syntax and needs review before committing.
+`requirements.txt`/`requirements-dev.txt` are the single hand-maintained dependency lists: `pyproject.toml` links them dynamically (runtime deps; `dev` extra), and the `mypy`/`pylint`/`pytest` prek hooks run in isolated envs via `uv run --active --with "{config_dir}[dev]"` (prek supplies `uv`; `.[dev]` cannot be an `additional_dependency`). Ruff/yamllint use upstream hook repos whose `rev`s must be kept in step with the pins in `requirements-dev.txt`. `scripts/` is outside `custom_components/`, so coverage thresholds do not apply to it. Manual hook `python-typing-update` modernizes typing syntax and needs review before committing.
 
 ## Test conventions
 

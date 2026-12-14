@@ -1,5 +1,7 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
+default_language_version:
+  python: "3.14"
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -20,15 +22,14 @@ repos:
         exclude: tests/const.*\.py$|tests/data.py$|tests/protocol_harness.py$
         args:
           - --pytest-test-first
+  # Isolated envs from the upstream hook repos. Keep these revs in step
+  # with the ruff/yamllint pins in requirements-dev.txt.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    # Ruff version.
     rev: v0.16.5
     hooks:
-      # Run the linter.
       - id: ruff-check
         args:
           - --fix
-      # Run the formatter.
       - id: ruff-format
   - repo: https://github.com/streetsidesoftware/cspell-cli
     rev: v10.1.0
@@ -81,68 +82,54 @@ repos:
           - "@prettier/plugin-xml"
         exclude: custom_components/tuya_ble/manifest.json
         pass_filenames: true
+      # Isolated prek python env carrying uv; `uv run --active` bases the
+      # ephemeral --with overlay on that env (never the project .venv),
+      # and {config_dir}[dev] resolves the dev extra that pyproject.toml
+      # loads dynamically from requirements.txt/requirements-dev.txt --
+      # the single hand-maintained dependency lists. (".[dev]" cannot be
+      # used as an additional_dependency: prek installs those from a
+      # temp dir.)
       - id: mypy
         name: MyPy Type checker
         alias: mypy
-        entry: mypy
+        entry: uv
         args:
+          - run
+          - --active
+          - --with
+          - "{config_dir}[dev]"
+          - mypy
           - .
         types: [python]
         pass_filenames: false
         language: python
         additional_dependencies:
-          # BEGIN GENERATED REQUIREMENTS
-          - tuya-device-sharing-sdk
-          - tuya-mobile==1.2.0
-          - aiousbwatcher
-          - dbus-fast
-          - homeassistant==2026.12.1
-          - mypy
-          - prek
-          - pycryptodome
-          - pylint
-          - pytest
-          - pytest-asyncio
-          - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.12.1
-          - pytest-timeout==2.4.0
-          - ruff
-          - serialx
-          - tuya-device-handlers
-          # END GENERATED REQUIREMENTS
+          - uv
       - id: pylint
         name: Pylint
-        entry: pylint
+        entry: uv
         pass_filenames: true
         args:
+          - run
+          - --active
+          - --with
+          - "{config_dir}[dev]"
+          - pylint
           - "-rn" # Only display messages
           - "-sn" # Don't display the score
         types: [python]
         language: python
         additional_dependencies:
-          # BEGIN GENERATED REQUIREMENTS
-          - tuya-device-sharing-sdk
-          - tuya-mobile==1.2.0
-          - aiousbwatcher
-          - dbus-fast
-          - homeassistant==2026.12.1
-          - mypy
-          - prek
-          - pycryptodome
-          - pylint
-          - pytest
-          - pytest-asyncio
-          - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.12.1
-          - pytest-timeout==2.4.0
-          - ruff
-          - serialx
-          - tuya-device-handlers
-          # END GENERATED REQUIREMENTS
+          - uv
       - id: pytest
         name: PyTest
-        entry: pytest
+        entry: uv
         args:
+          - run
+          - --active
+          - --with
+          - "{config_dir}[dev]"
+          - pytest
           - "--cov=custom_components.tuya_ble"
           - "--cov-branch"
           - "--cov-report=term-missing"
@@ -151,31 +138,4 @@ repos:
         stages: [manual]
         pass_filenames: false
         additional_dependencies:
-          # BEGIN GENERATED REQUIREMENTS
-          - tuya-device-sharing-sdk
-          - tuya-mobile==1.2.0
-          - aiousbwatcher
-          - dbus-fast
-          - homeassistant==2026.12.1
-          - mypy
-          - prek
-          - pycryptodome
-          - pylint
-          - pytest
-          - pytest-asyncio
-          - pytest-cov
-          - pytest-homeassistant[bluetooth]==2026.12.1
-          - pytest-timeout==2.4.0
-          - ruff
-          - serialx
-          - tuya-device-handlers
-          # END GENERATED REQUIREMENTS
-      - id: check-prek-deps
-        name: Check prek dependency sync
-        language: system
-        entry: python3 scripts/sync_prek_deps.py --check
-        args:
-          - requirements.txt
-          - requirements-dev.txt
-        files: ^(requirements.*\.txt|\.pre-commit-config\.yaml)$
-        pass_filenames: false
+          - uv
