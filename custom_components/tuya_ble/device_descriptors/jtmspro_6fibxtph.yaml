@@ -1,0 +1,104 @@
+# Primebras Athenas Lock as reported under category jtmspro (#329), ported
+# from ha-tuya-ble/ha_tuya_ble#373. Upstream verified end to end on hardware
+# (HA 2026.12.2, integration 0.12.5, ESPHome proxy): 12 entities reporting,
+# battery 100%, beep volume high, automatic lock on, auto-lock time 5 s, motor
+# state off, manual lock off. Lock/unlock actuation was not tested upstream, so
+# the lock entity keeps the generic DP47 mapping with no unlock handler; DP71
+# is marked sensitive and unmapped.
+# The device only exposes the FD50 service; this fork selects FD50 framing from
+# the advertisement, so no per-product list is needed. It also only answers
+# when the device-info request uses the classic login key: security_mode below
+# is enforced once #311 (legacy key derivation) lands.
+# Upstream observed DP28 reporting value 11, outside the two mapped language
+# options, so that select shows unknown until the real option list is known.
+# The ms_6fibxtph registration is left untouched for firmware reporting ms.
+category: jtmspro
+product_id: 6fibxtph
+device_name: Primebras Athenas Lock
+model_name: Athenas
+manufacturer: Primebras
+security_mode: classic
+sensitive_dp_ids: [71]
+entities:
+  lock:
+    - dp_id: 47
+      translation_key: lock
+      dp_type: 1
+      door_dp_id: 40
+  event:
+    - dp_id: 24
+      translation_key: doorbell
+      device_class: doorbell
+      dp_type: 1
+      event_values:
+        true: ring
+  binary_sensor:
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      entity_category: diagnostic
+      options:
+        - wrong_finger
+        - wrong_password
+        - wrong_card
+        - wrong_face
+        - tongue_bad
+        - too_hot
+        - unclosed_time
+        - tongue_not_out
+        - pry
+        - key_in
+        - low_battery
+        - power_off
+        - shock
+        - defense
+        - wrong_unlock
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      options: [unknown, open, closed]
+      entity_category: diagnostic
+  switch:
+    - dp_id: 46
+      translation_key: manual_lock
+      dp_type: 1
+    - dp_id: 33
+      translation_key: automatic_lock
+      icon: mdi:lock-clock
+      entity_category: config
+      dp_type: 1
+  number:
+    - dp_id: 36
+      translation_key: auto_lock_time
+      icon: mdi:lock-clock
+      unit: s
+      min_value: 0
+      max_value: 1800
+      step: 1
+      entity_category: config
+      dp_type: 2
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      options: [mute, low, normal, high]
+      entity_category: config
+      dp_type: 4
+    - dp_id: 28
+      translation_key: language
+      icon: mdi:translate
+      options: [chinese_simplified, english]
+      entity_category: config
+      dp_type: 4
