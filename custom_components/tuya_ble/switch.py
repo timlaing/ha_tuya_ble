@@ -189,10 +189,10 @@ def is_energy_plug(device: TuyaBLEDevice) -> bool:
 def get_energy_plug_mapping(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
     """Expose the primary switch of a socket described by its cloud spec.
 
-    Only the switch is exposed: metering data points are identifiers here and
-    are not reported over Bluetooth by the tested sockets, so metering
-    entities would stay unknown forever. The last state is restored after a
-    restart because the socket only reports the switch when it changes.
+    Only the switch is exposed: metering data points act as identifiers
+    here, so metering entities are not created. The last state is restored
+    after a restart because the socket only reports the switch when it
+    changes.
     """
     function = _energy_plug_switch(device)
     if function is None:
