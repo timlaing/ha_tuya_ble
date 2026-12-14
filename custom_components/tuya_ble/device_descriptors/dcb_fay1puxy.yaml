@@ -3,7 +3,7 @@
 # Source: ha-tuya-ble/ha_tuya_ble PR 283 (@kleju00), which lists fay1puxy as a
 # 12 Ah pack sharing the 2026 vllfabvs data-point layout. Only read-only
 # sensors are mapped:
-# - DP 102 battery status is omitted: its option order is unknown.
+# - Battery status (DP 102) is not mapped.
 # - DP 101 is in amperes.
 # - Configuration switches, numbers, the work-mode select (DP 105) and the
 #   Identify switch (DP 115) are not mapped.
