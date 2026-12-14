@@ -390,19 +390,23 @@ async def test_force_update_records_cloud_error_on_miss(
 async def test_force_update_failure_keeps_cached_match(
     hass: HomeAssistant,
 ) -> None:
-    """A failed forced reload still resolves an independently cached device."""
+    """A failed forced reload restores the cache the SDK clears up front."""
     manager = HASSTuyaBLEDeviceManager(hass, {})
     device = SimpleNamespace(id="device", uuid="uuid")
+    device_map: dict[str, Any] = {"device": device}
+
+    def clear_then_fail() -> None:
+        # tuya_sharing 0.2.15 clears device_map before querying homes.
+        device_map.clear()
+        raise ApiRequestException(error_code="28841002", error_message="expired")
+
     manager._manager = cast(
         Any,
         SimpleNamespace(
-            update_device_cache=Mock(
-                side_effect=ApiRequestException(
-                    error_code="28841002", error_message="expired"
-                )
-            ),
-            device_map={"device": device},
+            update_device_cache=Mock(side_effect=clear_then_fail),
+            device_map=device_map,
         ),
     )
     assert await manager.get_cloud_device_by_uuid("uuid", force_update=True) is device
+    assert device_map == {"device": device}
     assert manager.last_cloud_error == CLOUD_ERROR_PERMISSION_DENIED

@@ -488,9 +488,14 @@ class HASSTuyaBLEDeviceManager:
         """Reload the SDK device list, recording why it failed if it did."""
         assert self._manager is not None
         self._last_cloud_error = None
+        # The SDK clears device_map before querying, so a failed reload
+        # would otherwise discard records that are still usable on their own.
+        cached_devices = dict(self._manager.device_map)
         try:
             await self._hass.async_add_executor_job(self._manager.update_device_cache)
         except ApiRequestException as err:
+            self._manager.device_map.clear()
+            self._manager.device_map.update(cached_devices)
             self._last_cloud_error = _classify_cloud_error(err.error_code)
             _LOGGER.warning(
                 "Tuya cloud device list request failed (code=%s): %s",

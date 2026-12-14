@@ -18,7 +18,11 @@ from homeassistant.helpers import selector
 import probatio
 from tuya_sharing import LoginControl
 
-from .cloud import HASSTuyaBLEDeviceManager, install_unlock_check_redaction
+from .cloud import (
+    CLOUD_ERROR_NO_DEVICES,
+    HASSTuyaBLEDeviceManager,
+    install_unlock_check_redaction,
+)
 from .cloud_drift import async_check_drift_after_login
 from .config_flow_manual import PASSWORD_SELECTOR, validate_key_pair
 from .config_flow_qr import UNKNOWN_ERROR, _QRCodeLoginMixin
@@ -233,6 +237,14 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
             )
         except Exception:  # pylint: disable=broad-exception-caught
             # SDK exceptions can contain credentials. Never echo or log them.
+            return None, "unlock_check_refresh_failed"
+        cloud_error = getattr(manager, "last_cloud_error", None)
+        if getattr(manager, "account_lookup_failed", False) is True or (
+            isinstance(cloud_error, str) and cloud_error != CLOUD_ERROR_NO_DEVICES
+        ):
+            # The cloud request failed (recorded instead of raised); an
+            # empty account is a completed lookup and falls through to the
+            # not-found diagnostic below.
             return None, "unlock_check_refresh_failed"
         if device is None or device.id != entry.data[CONF_DEVICE_ID]:
             return None, "unlock_check_device_not_found"
