@@ -22,6 +22,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 3
@@ -31,6 +32,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 4
@@ -40,6 +42,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 5
@@ -49,6 +52,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 28
@@ -58,6 +62,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 29
@@ -67,6 +72,7 @@ entities:
       state_class: measurement
       coefficient: 10.0
       unit_dp_id: 17
+      retain_unit_at_report: true
       handlers:
         when: bth08.is_probe_available
     - dp_id: 14

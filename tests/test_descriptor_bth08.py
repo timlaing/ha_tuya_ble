@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.number import NumberDeviceClass
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 
 from custom_components.tuya_ble.binary_sensor import (
@@ -231,9 +232,9 @@ async def test_bth08_alarm_sensors_follow_bitmap_bits(hass: HomeAssistant) -> No
     coordinator._async_handle_update([temp_dp])
     assert probe1.is_on is False
 
-    # After a disconnect the alarm is unknown again until re-reported.
+    # After a disconnect the alarm is unknown again until re-reported; the
+    # disconnect itself notifies listeners, no manual handler call is needed.
     coordinator._async_handle_disconnect()
-    probe1._handle_coordinator_update()
     assert probe1.is_on is None
     if coordinator._unsub_disconnect is not None:
         coordinator._unsub_disconnect()
@@ -265,3 +266,87 @@ async def test_bth08_temperature_unit_select(hass: HomeAssistant) -> None:
     mappings = select_mappings(device)
     assert [(m.dp_id, m.description.options) for m in mappings] == [(17, ["°C", "°F"])]
     assert mappings[0].description.entity_registry_enabled_default is False
+
+
+async def test_bth08_probe_unit_retained_at_report(hass: HomeAssistant) -> None:
+    """A DP17-only report does not relabel a cached probe reading.
+
+    A reading taken while DP17 reports °C keeps °C until the probe itself
+    reports again; that next report follows the unit then in effect. All
+    six probe mappings opt into retaining the unit at report time.
+    """
+    device, coordinator = _device(hass)
+    await connect(coordinator)
+    mappings = {m.dp_id: m for m in sensor_mappings(device)}
+    assert all(mappings[dp_id].retain_unit_at_report for dp_id in (2, 3, 4, 5, 28, 29))
+    probe = TuyaBLESensor(
+        hass, coordinator, device, get_device_product_info(device), mappings[2]
+    )
+    probe.hass = hass
+    await probe.async_added_to_hass()
+    cast(Any, probe).async_write_ha_state = Mock()
+
+    # A probe report before DP17 has ever reported is not locked to the
+    # declared fallback unit: the first DP17 report applies to it.
+    add_dp(device, 2, TuyaBLEDataPointType.DT_VALUE, 200)
+    coordinator.async_set_updated_data({})
+    assert probe.native_value == 20.0
+    assert probe.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+    add_dp(device, 17, TuyaBLEDataPointType.DT_ENUM, 1)
+    coordinator.async_set_updated_data({})
+    assert probe.native_unit_of_measurement == UnitOfTemperature.FAHRENHEIT
+
+    # Before a locked report the live DP17 unit applies to the cached value.
+    coordinator.async_set_updated_data({})
+    assert probe.native_value == 20.0
+    assert probe.native_unit_of_measurement == UnitOfTemperature.FAHRENHEIT
+
+    # A probe report while DP17 reports °C is taken in °C.
+    add_dp(device, 17, TuyaBLEDataPointType.DT_ENUM, 0)
+    add_dp(device, 2, TuyaBLEDataPointType.DT_VALUE, 250)
+    coordinator.async_set_updated_data({})
+    assert probe.native_value == 25.0
+    assert probe.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+
+    # A DP17-only report to °F must not relabel the cached °C reading.
+    add_dp(device, 17, TuyaBLEDataPointType.DT_ENUM, 1)
+    coordinator.async_set_updated_data({})
+    assert probe.native_value == 25.0
+    assert probe.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+
+    # The next probe report follows the unit now in effect.
+    add_dp(device, 2, TuyaBLEDataPointType.DT_VALUE, 770)
+    coordinator.async_set_updated_data({})
+    assert probe.native_value == 77.0
+    assert probe.native_unit_of_measurement == UnitOfTemperature.FAHRENHEIT
+
+
+async def test_bth08_number_ignores_locally_created_datapoint(
+    hass: HomeAssistant,
+) -> None:
+    """A locally created target/countdown stays unknown until a device report.
+
+    ``get_or_create`` mirrors the setters: it creates the datapoint with the
+    written value and report_revision zero. That value must not surface
+    until the device itself reports the datapoint.
+    """
+    device, coordinator = _device(hass)
+    mappings = {m.dp_id: m for m in number_mappings(device)}
+    target = TuyaBLENumber(
+        hass, coordinator, device, get_device_product_info(device), mappings[10]
+    )
+    countdown = TuyaBLENumber(
+        hass, coordinator, device, get_device_product_info(device), mappings[24]
+    )
+    for dp_id in (10, 24):
+        created = device.datapoints.get_or_create(
+            dp_id, TuyaBLEDataPointType.DT_VALUE, 750
+        )
+        assert created.report_revision == 0
+    assert target.native_value is None
+    assert countdown.native_value is None
+
+    add_dp(device, 10, TuyaBLEDataPointType.DT_VALUE, 750)
+    add_dp(device, 24, TuyaBLEDataPointType.DT_VALUE, 90)
+    assert target.native_value == 75.0
+    assert countdown.native_value == 90

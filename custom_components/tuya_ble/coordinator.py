@@ -425,8 +425,10 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._received_datapoints.clear()
         self.last_updates = ()
         self._linked = False
+        # Session-scoped state is stale from this moment, so listeners must
+        # re-read it now; the delayed availability transition below is kept.
+        self.async_update_listeners()
         if not self.device.keep_connection:
-            self.async_update_listeners()
             return
         if self._unsub_disconnect is None:
             delay: float = SET_DISCONNECTED_DELAY

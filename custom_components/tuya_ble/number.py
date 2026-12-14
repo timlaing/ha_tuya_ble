@@ -207,7 +207,14 @@ class TuyaBLENumber(TuyaBLEEntity, NumberEntity):  # pylint: disable=abstract-me
             return self._mapping.getter(self, self._product)
 
         datapoint = self.device.datapoints[self._mapping.dp_id]
-        if datapoint and isinstance(datapoint.value, (int, float)):
+        # A mapping that stays unknown until reported must not accept a
+        # locally created datapoint (revision zero, e.g. from a setter whose
+        # send has not been confirmed by a device report) as a real value.
+        if (
+            datapoint
+            and isinstance(datapoint.value, (int, float))
+            and (self._mapping.default_to_minimum or datapoint.report_revision)
+        ):
             return datapoint.value / self._mapping.coefficient
 
         if self._mapping.default_to_minimum:
