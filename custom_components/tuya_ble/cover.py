@@ -157,6 +157,8 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._last_position_revision = -1
         self._last_position_delta: int | None = None
         self._commanded_movement = False
+        self._attr_is_opening = False
+        self._attr_is_closing = False
 
     @property
     def supported_features(self) -> CoverEntityFeature:
@@ -212,6 +214,14 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
                 or datapoint.report_revision != self._control_report_revision
             ):
                 self._update_movement_state(position_delta, int(datapoint.value))
+
+        if self._last_position is not None:
+            # The stale end-stop position must not resurrect is_closed while
+            # a commanded departure is opening away from it; once movement
+            # settles (e.g. a stop report at position 0) it applies again.
+            self._attr_is_closed = (
+                self._last_position == 0 and not self._attr_is_opening
+            )
 
         if self._mapping.tilt_dp_id != 0:
             datapoint = self.device.datapoints[self._mapping.tilt_dp_id]

@@ -572,6 +572,12 @@ async def test_open_from_fully_closed_keeps_opening_until_position_moves(
         _report_position(entity, device, 0, 0)  # opening report, not yet moved
         assert entity.is_opening
         assert not entity.is_closing
+        assert not entity.is_closed
+
+        _report_position(entity, device, 0, 1)  # stop at the closed end stop
+        assert entity.is_closed
+        assert not entity.is_opening
+        assert not entity.is_closing
 
         _report_position(entity, device, 10, 0)
         assert entity.is_opening
