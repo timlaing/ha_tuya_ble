@@ -5,13 +5,15 @@ Descriptor: `custom_components/tuya_ble/device_descriptors/swtz_o3nnpkat.yaml`.
 
 ## Controls and readings
 
-- Six probe temperatures (DPs 2–5, 28, 29; 0.1 °C) and six target
-  temperatures (DPs 10–13, 36, 37; −30–300 °C, 1 °C step).
+- Six probe temperatures (DPs 2–5, 28, 29; 0.1 resolution in the reported
+  unit, °C or °F following DP 17) and six target temperatures
+  (DPs 10–13, 36, 37; −30–300 °C, 1 °C step).
 - Six countdowns in minutes (DPs 24–27, 40, 41; 0–1440, 1-minute step).
   Zero means expired or stopped.
 - Battery percentage (DP 1), battery state (DP 14) and a °C/°F
   display-unit selector (DP 17); probe temperatures follow DP 17.
-- Targets and countdowns remain unknown until reported or set.
+- Targets and countdowns remain unknown until the device reports them;
+  setting a value that has never reported does not by itself make it known.
 
 ## Probe availability
 
