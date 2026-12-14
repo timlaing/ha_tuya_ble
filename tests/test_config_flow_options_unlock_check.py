@@ -15,8 +15,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 import pytest
+from tuya_sharing.exceptions import ApiRequestException
 
 from custom_components.tuya_ble import async_setup_entry, async_unload_entry
+from custom_components.tuya_ble.cloud import (
+    CLOUD_ERROR_NO_DEVICES,
+    CLOUD_ERROR_PERMISSION_DENIED,
+    CLOUD_ERROR_SYNC_FAILED,
+)
 from custom_components.tuya_ble.const import (
     CONF_ADVERTISED_UUID,
     CONF_BLE_UNLOCK_CHECK,
@@ -374,6 +380,90 @@ async def test_sdk_refresh_failure_is_retryable_and_redacted(
     assert entry.data[CONF_BLE_UNLOCK_CHECK] == MEMBER3_CHECK
     reload.assert_called_once_with(entry.entry_id)
     assert MEMBER3_CHECK not in caplog.text + repr(failed)
+
+
+@pytest.mark.parametrize(
+    ("cloud_error", "account_failed", "device", "expected"),
+    [
+        (
+            CLOUD_ERROR_PERMISSION_DENIED,
+            False,
+            SimpleNamespace(
+                id="device123", status={CONF_BLE_UNLOCK_CHECK: MEMBER3_CHECK}
+            ),
+            "unlock_check_refresh_failed",
+        ),
+        (CLOUD_ERROR_SYNC_FAILED, False, None, "unlock_check_refresh_failed"),
+        (None, True, None, "unlock_check_refresh_failed"),
+        (CLOUD_ERROR_NO_DEVICES, False, None, "unlock_check_device_not_found"),
+        (None, False, None, "unlock_check_device_not_found"),
+    ],
+)
+async def test_cloud_failure_state_selects_refresh_diagnostic(
+    hass: HomeAssistant,
+    cloud_error: str | None,
+    account_failed: bool,
+    device: Any,
+    expected: str,
+) -> None:
+    """Classified failures are retryable; a completed no-match is not-found."""
+    flow, entry = options_flow(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_BLE_UNLOCK_CHECK: MEMBER1_CHECK},
+        options={CONF_TOKEN_INFO: {"access_token": "synthetic"}},
+    )
+    before = dict(entry.data)
+    manager = MagicMock()
+    manager.last_cloud_error = cloud_error
+    manager.account_lookup_failed = account_failed
+    manager.get_cloud_device_by_uuid = AsyncMock(return_value=device)
+    with (
+        patch(CLOUD, return_value=manager),
+        patch.object(hass.config_entries, "async_update_entry") as update,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await flow.async_step_refresh_unlock_check({})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": expected}
+    update.assert_not_called()
+    reload.assert_not_called()
+    assert dict(entry.data) == before
+
+
+async def test_classified_sdk_failure_is_refresh_failed_and_restores_cache(
+    hass: HomeAssistant,
+) -> None:
+    """Exercise the real wrapper: a classified reload failure stays retryable."""
+    flow, entry = options_flow(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_BLE_UNLOCK_CHECK: MEMBER1_CHECK},
+        options={CONF_TOKEN_INFO: {"access_token": "synthetic"}},
+    )
+    sdk = MagicMock()
+    device = SimpleNamespace(
+        id=entry.data[CONF_DEVICE_ID],
+        uuid=entry.data[CONF_UUID],
+        status={CONF_BLE_UNLOCK_CHECK: MEMBER3_CHECK},
+    )
+    sdk.device_map = {device.id: device}
+
+    def clear_then_fail() -> None:
+        # tuya_sharing 0.2.15 clears device_map before querying homes.
+        sdk.device_map.clear()
+        raise ApiRequestException(error_code="60009001", error_message="denied")
+
+    sdk.update_device_cache.side_effect = clear_then_fail
+    with (
+        patch("custom_components.tuya_ble.cloud.Manager", return_value=sdk),
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        failed = await flow.async_step_refresh_unlock_check({})
+    assert failed["errors"] == {"base": "unlock_check_refresh_failed"}
+    assert entry.data[CONF_BLE_UNLOCK_CHECK] == MEMBER1_CHECK
+    assert sdk.device_map == {device.id: device}
+    reload.assert_not_called()
 
 
 async def test_reload_lifecycle_restores_new_check_without_bluetooth(

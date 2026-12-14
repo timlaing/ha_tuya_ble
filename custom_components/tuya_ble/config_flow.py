@@ -26,7 +26,12 @@ from homeassistant.data_entry_flow import AbortFlow
 import probatio
 from tuya_sharing import LoginControl
 
-from .cloud import HASSTuyaBLEDeviceManager
+from .cloud import (
+    CLOUD_ERROR_NO_DEVICES,
+    CLOUD_ERROR_PERMISSION_DENIED,
+    CLOUD_ERROR_SYNC_FAILED,
+    HASSTuyaBLEDeviceManager,
+)
 from .cloud_drift import async_check_cloud_drift
 from .config_flow_manual import MANUAL_STEP, _ManualCredentialsMixin
 from .config_flow_mobile import _MobileLoginMixin, needs_mobile_login
@@ -87,6 +92,13 @@ from .tuya_ble import (
 
 PROBE_MAX_CANDIDATES = 10
 _CLOUD_REFRESH_FAILED_LOG = "%s: Tuya cloud refresh failed"
+# Cloud request failures that get their own setup error instead of the
+# misleading "device not registered" message.
+_CLOUD_ERROR_KEYS = {
+    CLOUD_ERROR_PERMISSION_DENIED: "cloud_permission_denied",
+    CLOUD_ERROR_NO_DEVICES: "cloud_no_devices",
+    CLOUD_ERROR_SYNC_FAILED: "cloud_sync_failed",
+}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -527,9 +539,20 @@ class TuyaBLEConfigFlow(
             if result is not None:
                 return result
             error = "device_verification_expired"
-        elif error == "device_not_registered" and self._probe_refresh_failed:
-            error = "cloud_refresh_failed"
+        elif error == "device_not_registered":
+            cloud_error = self._cloud_setup_error()
+            if cloud_error is not None:
+                error = cloud_error
+            elif self._probe_refresh_failed:
+                error = "cloud_refresh_failed"
         return await self._async_probe_failed(discovery, advertisement, error)
+
+    def _cloud_setup_error(self) -> str | None:
+        """Map the manager's last cloud failure reason to a setup error key."""
+        reason = getattr(self._manager, "last_cloud_error", None)
+        if not isinstance(reason, str):
+            return None
+        return _CLOUD_ERROR_KEYS.get(reason)
 
     async def _async_probe_failed(
         self,

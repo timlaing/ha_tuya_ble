@@ -20,7 +20,12 @@ from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.tuya_ble.cloud import HASSTuyaBLEDeviceManager
+from custom_components.tuya_ble.cloud import (
+    CLOUD_ERROR_NO_DEVICES,
+    CLOUD_ERROR_PERMISSION_DENIED,
+    CLOUD_ERROR_SYNC_FAILED,
+    HASSTuyaBLEDeviceManager,
+)
 from custom_components.tuya_ble.config_flow import (
     PROBE_MAX_CANDIDATES,
     TuyaBLEConfigFlow,
@@ -1493,3 +1498,49 @@ async def test_removed_flow_cannot_resume_setup(
         assert lookup.await_count == {"cached_lookup": 1, "forced_lookup": 2}.get(
             stage, 0
         )
+
+
+@pytest.mark.parametrize(
+    ("cloud_error", "expected"),
+    [
+        (CLOUD_ERROR_PERMISSION_DENIED, "cloud_permission_denied"),
+        (CLOUD_ERROR_NO_DEVICES, "cloud_no_devices"),
+        (CLOUD_ERROR_SYNC_FAILED, "cloud_sync_failed"),
+    ],
+)
+async def test_cloud_failure_reason_is_reported(
+    hass: HomeAssistant, cloud_error: str, expected: str
+) -> None:
+    """A failed cloud request names the actual reason, not a generic miss."""
+    flow, discovery = _flow(hass, [])
+    manager = flow._manager
+    assert manager is not None
+    cast(Any, manager).last_cloud_error = cloud_error
+    with patch.object(
+        manager,
+        "get_device_credentials_by_uuid",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == expected
+
+
+async def test_unknown_cloud_failure_reason_falls_back(
+    hass: HomeAssistant,
+) -> None:
+    """An unrecognised cloud reason keeps the generic not-registered error."""
+    flow, discovery = _flow(hass, [])
+    manager = flow._manager
+    assert manager is not None
+    cast(Any, manager).last_cloud_error = "unrecognised_reason"
+    with patch.object(
+        manager,
+        "get_device_credentials_by_uuid",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        result, error = await _setup(flow, discovery)
+    assert result is None
+    assert error == "device_not_registered"
