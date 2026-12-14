@@ -306,3 +306,4 @@ entities:
       entity_category: config
 device_name: PARKSIDE Smart battery 4Ah (PAPP 204 A1)
 model_name: fab74vxu
+security_mode: classic

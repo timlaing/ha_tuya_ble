@@ -1,14 +1,12 @@
 # PARKSIDE Smart battery 12 Ah.
 #
 # Source: ha-tuya-ble/ha_tuya_ble PR 283 (@kleju00), which lists fay1puxy as a
-# 12 Ah pack sharing the 2026 vllfabvs data-point layout. No diagnostics from
-# this PID exist, so only read-only sensors are mapped:
-# - DP 102 battery status is omitted: PR 283's option order conflicts with the
-#   order observed on the 2026 4/8 Ah packs (#103), so the codes are unknown.
-# - DP 101 is in amperes, as both PR 283 and the #103 field report agree.
+# 12 Ah pack sharing the 2026 vllfabvs data-point layout. Only read-only
+# sensors are mapped:
+# - Battery status (DP 102) is not mapped.
+# - DP 101 is in amperes.
 # - Configuration switches, numbers, the work-mode select (DP 105) and the
-#   Identify switch (DP 115) are deferred until a diagnostics download confirms
-#   the writable data points.
+#   Identify switch (DP 115) are not mapped.
 category: dcb
 product_id: fay1puxy
 manufacturer: PARKSIDE
@@ -204,3 +202,4 @@ entities:
       entity_category: diagnostic
 device_name: PARKSIDE Smart battery 12Ah
 model_name: fay1puxy
+security_mode: classic
