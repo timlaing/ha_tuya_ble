@@ -81,3 +81,4 @@ entities:
         when: fingerbot.mode.in_switch_mode
 device_name: CubeTouch II
 model_name: xhf790if
+security_mode: classic

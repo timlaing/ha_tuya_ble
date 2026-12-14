@@ -1522,6 +1522,31 @@ def test_product_security_mode_is_loaded() -> None:
     assert device.security_mode is SecurityMode.CLASSIC
 
 
+@pytest.mark.parametrize(
+    ("category", "product_id"),
+    [
+        ("mt", "axcgw2ox"),
+        ("cl", "dmpnppa5"),
+        ("kg", "riecov42"),
+        ("szjqr", "xhf790if"),
+    ],
+)
+def test_legacy_key_products_force_classic_login(
+    category: str, product_id: str
+) -> None:
+    """Products silent under the v2 login key are marked classic (#311)."""
+    device = get_registry().get(category, product_id)
+    assert device is not None
+    assert device.security_mode is SecurityMode.CLASSIC
+
+
+def test_szjqr_riecov42_twin_is_not_marked_classic() -> None:
+    """Only the kg Fingerbot Plus evidence exists; the szjqr twin stays unmarked."""
+    device = get_registry().get("szjqr", "riecov42")
+    assert device is not None
+    assert device.security_mode is None
+
+
 def test_product_security_mode_rejects_unknown_value() -> None:
     """Only the known login channels are accepted."""
     registry = DeviceRegistry()
