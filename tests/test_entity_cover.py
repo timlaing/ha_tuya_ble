@@ -524,6 +524,64 @@ async def test_commands_and_stop_reports_retire_the_cached_direction(
         assert not entity.is_opening
 
 
+async def test_close_from_fully_open_keeps_closing_until_position_moves(
+    hass: HomeAssistant,
+) -> None:
+    """A close command from the open end stop is not cleared by the stale position."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, make_product_info())
+    with (
+        patch.object(entity, "async_write_ha_state"),
+        patch.object(device, "send_datapoints", new_callable=AsyncMock),
+    ):
+        _report_position(entity, device, 100, 1)  # fully open and stopped
+        await entity.async_close_cover()
+        assert entity.is_closing
+        assert not entity.is_opening
+
+        _report_position(entity, device, 100, 2)  # closing report, not yet moved
+        assert entity.is_closing
+        assert not entity.is_opening
+        assert entity.current_cover_position == 100
+
+        _report_position(entity, device, 90, 2)
+        assert entity.is_closing
+
+        _report_position(entity, device, 0, 2)  # arrival at the closed end stop
+        assert entity.is_closed
+        assert not entity.is_closing
+        assert not entity.is_opening
+
+
+async def test_open_from_fully_closed_keeps_opening_until_position_moves(
+    hass: HomeAssistant,
+) -> None:
+    """An open command from the closed end stop is not cleared by the stale position."""
+    device, coordinator, _ = build_context(hass)
+    entity = _make_entity(hass, device, coordinator, make_product_info())
+    with (
+        patch.object(entity, "async_write_ha_state"),
+        patch.object(device, "send_datapoints", new_callable=AsyncMock),
+    ):
+        _report_position(entity, device, 0, 1)  # fully closed and stopped
+        assert entity.is_closed
+        await entity.async_open_cover()
+        assert entity.is_opening
+        assert not entity.is_closed
+
+        _report_position(entity, device, 0, 0)  # opening report, not yet moved
+        assert entity.is_opening
+        assert not entity.is_closing
+
+        _report_position(entity, device, 10, 0)
+        assert entity.is_opening
+
+        _report_position(entity, device, 100, 0)  # arrival at the open end stop
+        assert entity.current_cover_position == 100
+        assert not entity.is_opening
+        assert not entity.is_closing
+
+
 async def test_pending_command_keeps_position_evidence_from_during_the_send(
     hass: HomeAssistant,
 ) -> None:

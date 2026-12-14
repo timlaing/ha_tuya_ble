@@ -156,6 +156,7 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._last_position: int | None = None
         self._last_position_revision = -1
         self._last_position_delta: int | None = None
+        self._commanded_movement = False
 
     @property
     def supported_features(self) -> CoverEntityFeature:
@@ -227,9 +228,6 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         position = self._convert_position(int(datapoint.value))
         self._attr_current_cover_position = position
         self._attr_is_closed = position == 0
-        if position in (0, 100):
-            self._attr_is_opening = False
-            self._attr_is_closing = False
         if datapoint.report_revision == self._last_position_revision:
             # The same report processed again (e.g. when a command completes):
             # keep the direction derived from the original position change.
@@ -242,31 +240,58 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
             if previous is not None and position != previous
             else None
         )
+        if self._last_position_delta is not None:
+            # New position evidence supersedes a commanded movement, and
+            # arriving at an end stop settles it. An unchanged end-stop
+            # position says nothing about a cover that is leaving it.
+            self._commanded_movement = False
+            if position in (0, 100):
+                self._attr_is_opening = False
+                self._attr_is_closing = False
         return self._last_position_delta
 
     def _update_movement_state(self, position_delta: int | None, state: int) -> None:
         """Set opening/closing from the strongest evidence available.
 
-        A position change cannot be flipped by one contradictory control
-        report, and at an end stop the position is authoritative. A stop
-        report always settles the movement. Otherwise the control state is
-        used, and a cover work state that really means opening/closing fills
-        in only when the control enum has no direction.
+        A stop report always settles the movement. A position change
+        cannot be flipped by one contradictory control report, and
+        arriving at an end stop settles the movement. Otherwise the
+        control state is used, including at an end stop the cover is
+        leaving under a commanded movement, and a cover work state that
+        really means opening/closing fills in only when the control
+        enum has no direction.
         """
-        if self._last_position in (0, 100):
-            self._attr_is_opening = False
-            self._attr_is_closing = False
-            return
         converted_state = self._convert_state(state)
         if converted_state == 1:
             # A stop retires the direction of the last position change.
             self._last_position_delta = None
+            self._commanded_movement = False
             self._attr_is_opening = False
             self._attr_is_closing = False
             return
         if position_delta:
-            self._attr_is_opening = position_delta > 0
-            self._attr_is_closing = position_delta < 0
+            self._commanded_movement = False
+            if self._last_position in (0, 100):
+                self._attr_is_opening = False
+                self._attr_is_closing = False
+            else:
+                self._attr_is_opening = position_delta > 0
+                self._attr_is_closing = position_delta < 0
+            return
+        if converted_state in (0, 2):
+            if self._last_position in (0, 100) and not self._commanded_movement:
+                # Settled at an end stop with no commanded departure: a
+                # lingering control enum is not movement evidence.
+                self._attr_is_opening = False
+                self._attr_is_closing = False
+                return
+            self._attr_is_opening, self._attr_is_closing = self._state_from_value(
+                converted_state
+            )
+            return
+        if self._last_position in (0, 100):
+            self._attr_is_opening = False
+            self._attr_is_closing = False
             return
         self._attr_is_opening, self._attr_is_closing = self._state_from_value(
             converted_state
@@ -410,13 +435,14 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         self._attr_is_closing = False
         self._attr_is_opening = False
 
-        if self._attr_current_cover_position == 0:
+        if state != 0 and self._attr_current_cover_position == 0:
             self._attr_is_closed = True
 
         if state == 0 and self._attr_current_cover_position != 100:
             self._attr_is_opening = True
         elif state == 2 and self._attr_current_cover_position != 0:
             self._attr_is_closing = True
+        self._commanded_movement = self._attr_is_opening or self._attr_is_closing
 
 
 async def async_setup_entry(  # noqa: S7503
