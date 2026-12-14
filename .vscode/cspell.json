@@ -269,6 +269,12 @@
   ],
   "import": [],
   "language": "en,en-GB,lorem",
+  "overrides": [
+    {
+      "filename": "**/translations/{de,es,fr,it,pt-BR,zh-Hans}.json",
+      "enabled": false
+    }
+  ],
   "useGitignore": true,
   "words": [
     "0envtxjyq7wn7h6t",
