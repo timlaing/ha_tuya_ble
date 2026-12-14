@@ -1,0 +1,23 @@
+# Lumi-Charge III (LC3) tunable-white lamp (#328). The cloud schema in the
+# reporter's diagnostics (integration 2.13.0, stored schema) maps switch_led=1,
+# bright_value_v2=3 (10-1000) and temp_value_v2=4 (0-1000). There is no
+# work_mode data point, so no color mode is driven; the low-numbered DP layout
+# replaces the 20-24 dj category default, which the lamp ignores. Control was
+# not confirmed on hardware (RSSI -92 when diagnostics were taken); the
+# reporter's local descriptor with these DPs loaded.
+category: dj
+product_id: aasnzgg3
+manufacturer: Lumicharge
+device_name: Lumi-Charge III
+model_name: LC3
+entities:
+  light:
+    - translation_key: switch_led
+      name: Light
+      switch_dp_id: 1
+      brightness_dp_id: 3
+      color_temp_dp_id: 4
+      brightness_min: 10
+      brightness_max: 1000
+      color_temp_min: 0
+      color_temp_max: 1000
