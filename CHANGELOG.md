@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning].
 - **Classic login for legacy-key products (#325)**: products whose firmware advertises Security V2 but ignores the V2 login key now force the classic login at setup and when replacing keys in the options flow. A new optional `security_mode` descriptor field marks the nine supported products (`ms`/`6fibxtph`, `jtmspro`/`qcrilcpr`, `jtmspro`/`y2yaegze`, `jtmspro`/`tkbdvrzr`, `kg`/`mknd4lci`, `zwjcy`/`gvygg3m8`, `dj`/`c2twgywo`, `cl`/`cq7xquhj` and `cl`/`dy4dh1q0`); only the classic channel is tried for them during probe verification.
 - **Socket switch from the cloud specification** (#326): socket products (`cz`/`pc`/`tdq`) without a descriptor now expose their outlet switch when the cloud specification declares a writable switch data point plus a metering data point, whatever product ID they are sold under. Setup probes such products against the data-point IDs their specification declares, the last switch state is restored after a restart, and accepted writes are published without waiting for a device report.
 
+### Fixed
+
+- **Cover state flipping away from an end stop (#307)**: commanding a cover away from a fully open/closed end stop no longer falls back to the end-stop state while the motor starts moving; the commanded direction stands until the position actually changes, and arriving at an end stop still settles the movement.
+
 ## [2.13.0] - 2026-12-12
 
 ### Added
