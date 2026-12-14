@@ -1,4 +1,5 @@
 """Cloud credential manager for Tuya BLE devices via the Tuya Sharing SDK."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
