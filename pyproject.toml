@@ -41,6 +41,23 @@ readme = {file = "README.md", content-type = "text/markdown"}
 dependencies = {file = ["requirements.txt"]}
 optional-dependencies = {dev = {file = ["requirements-dev.txt"]}}
 
+# Dev/test dependencies are declared only in requirements-dev.txt and
+# requirements.txt (linked dynamically above), so `.[dev]` always resolves
+# to those single lists. This repo is a HACS custom component, not a
+# published package: [tool.uv] package = false stops uv from building/
+# installing the project itself (prek's isolated hooks resolve the dev
+# extra ephemerally via `uv run --active --with "{config_dir}[dev]"`).
+[tool.uv]
+package = false
+# Dependencies are loaded dynamically from files outside pyproject.toml;
+# list them as cache keys so uv rebuilds cached project metadata when
+# they change instead of reusing stale pins.
+cache-keys = [
+    {file = "pyproject.toml"},
+    {file = "requirements.txt"},
+    {file = "requirements-dev.txt"},
+]
+
 [tool.ruff]
 exclude = [
     ".bzr",
