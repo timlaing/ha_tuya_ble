@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Coroutine
 from dataclasses import replace
 import json
@@ -91,6 +92,61 @@ def test_plug_switch_uses_the_declared_dp() -> None:
     assert mapping.description.key == "switch"
     assert mapping.description.device_class == SwitchDeviceClass.OUTLET
     assert mapping.restore is True
+
+
+def test_first_writable_boolean_switch_wins() -> None:
+    """An Enum switch_1 does not shadow a Boolean switch."""
+    device = make_device()
+    device.initialize_with_credentials(
+        make_credentials(category="cz", product_id="plug123456")
+    )
+    device.append_functions(
+        [
+            _function("switch_1", 1, "Enum", range=["on", "off"]),
+            _function("switch", 5),
+            _function("cur_power", 19, "Integer"),
+        ],
+        [],
+    )
+
+    assert is_energy_plug(device)
+    assert get_energy_plug_mapping(device)[0].dp_id == 5
+
+
+def test_switch_1_stays_first_when_both_are_boolean() -> None:
+    """switch_1 keeps priority when both switch codes are Boolean."""
+    device = make_device()
+    device.initialize_with_credentials(
+        make_credentials(category="cz", product_id="plug123456")
+    )
+    device.append_functions(
+        [
+            _function("switch_1", 1),
+            _function("switch", 5),
+            _function("cur_power", 19, "Integer"),
+        ],
+        [],
+    )
+
+    assert get_energy_plug_mapping(device)[0].dp_id == 1
+
+
+def test_writable_integer_switch_is_not_a_plug() -> None:
+    """A writable but non-Boolean switch does not identify a socket."""
+    device = make_device()
+    device.initialize_with_credentials(
+        make_credentials(category="cz", product_id="plug123456")
+    )
+    device.append_functions(
+        [
+            _function("switch", 5, "Integer"),
+            _function("cur_power", 19, "Integer"),
+        ],
+        [],
+    )
+
+    assert not is_energy_plug(device)
+    assert not get_energy_plug_mapping(device)
 
 
 def test_generic_mapping_is_limited_to_socket_categories() -> None:
@@ -217,7 +273,7 @@ async def test_plug_switch_write_notifies_after_acceptance(
 async def test_failed_plug_write_rolls_back_without_notifying(
     hass: HomeAssistant,
 ) -> None:
-    """A rejected first On leaves the switch off and stays silent."""
+    """A rejected first On leaves the switch off and republishes that state."""
     device, entity = _plug_entity(hass)
     await entity.async_added_to_hass()
     created: list[Coroutine[Any, Any, None]] = []
@@ -243,7 +299,7 @@ async def test_failed_plug_write_rolls_back_without_notifying(
     assert datapoint is not None
     assert datapoint.value is False
     assert entity.is_on is False
-    write_state.assert_not_called()
+    write_state.assert_called_once()
 
 
 def _plug_entity(hass: HomeAssistant) -> tuple[TuyaBLEDevice, TuyaBLESwitch]:
@@ -298,6 +354,198 @@ async def test_plug_switch_async_turn_off_notifies(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
         assert entity.is_on is False
         write_state.assert_called()
+
+
+def _capture_created() -> tuple[list[Coroutine[Any, Any, None]], Any]:
+    """Return a create_task side effect capturing scheduled coroutines."""
+    created: list[Coroutine[Any, Any, None]] = []
+
+    def capture(coro: Coroutine[Any, Any, None]) -> Mock:
+        created.append(coro)
+        return Mock()
+
+    return created, capture
+
+
+async def test_pending_off_write_shows_last_accepted_state(
+    hass: HomeAssistant,
+) -> None:
+    """While an Off write is pending the accepted On state stays on screen.
+
+    A device report arriving during the pending write updates the display
+    immediately, and the accepted value shows once the write completes.
+    """
+    device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+    device.datapoints.update_from_device(
+        1, 1.0, 0, TuyaBLEDataPointType.DT_BOOL, True, b"\x01"
+    )
+    assert entity.is_on is True
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated(*_args: object, **_kwargs: object) -> None:
+        started.set()
+        await release.wait()
+
+    created, capture = _capture_created()
+    with (
+        patch.object(device, "send_datapoints", new=AsyncMock(side_effect=gated)),
+        patch.object(entity, "async_write_ha_state") as write_state,
+        patch.object(hass, "create_task", side_effect=capture),
+    ):
+        await entity.async_turn_off()
+        assert len(created) == 1
+        task = asyncio.ensure_future(created[0])
+        await started.wait()
+        assert entity.is_on is True
+
+        device.datapoints.update_from_device(
+            1, 2.0, 0, TuyaBLEDataPointType.DT_BOOL, False, b"\x00"
+        )
+        assert entity.is_on is False
+
+        release.set()
+        await task
+
+    assert entity.is_on is False
+    write_state.assert_called()
+
+
+async def test_pending_on_write_shows_last_accepted_state(
+    hass: HomeAssistant,
+) -> None:
+    """While an On write is pending the accepted Off state stays on screen."""
+    device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+    device.datapoints.update_from_device(
+        1, 1.0, 0, TuyaBLEDataPointType.DT_BOOL, False, b"\x00"
+    )
+    assert entity.is_on is False
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated(*_args: object, **_kwargs: object) -> None:
+        started.set()
+        await release.wait()
+
+    created, capture = _capture_created()
+    with (
+        patch.object(device, "send_datapoints", new=AsyncMock(side_effect=gated)),
+        patch.object(entity, "async_write_ha_state") as write_state,
+        patch.object(hass, "create_task", side_effect=capture),
+    ):
+        await entity.async_turn_on()
+        assert len(created) == 1
+        task = asyncio.ensure_future(created[0])
+        await started.wait()
+        assert entity.is_on is False
+
+        release.set()
+        await task
+
+    assert entity.is_on is True
+    write_state.assert_called()
+
+
+async def test_failed_off_write_restores_the_displayed_state(
+    hass: HomeAssistant,
+) -> None:
+    """A rejected Off write republishes the accepted On state."""
+    device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+    device.datapoints.update_from_device(
+        1, 1.0, 0, TuyaBLEDataPointType.DT_BOOL, True, b"\x01"
+    )
+    assert entity.is_on is True
+    created, capture = _capture_created()
+    with (
+        patch.object(
+            device,
+            "send_datapoints",
+            new=AsyncMock(side_effect=BleakError("down")),
+        ),
+        patch.object(entity, "async_write_ha_state") as write_state,
+        patch.object(hass, "create_task", side_effect=capture),
+    ):
+        await entity.async_turn_off()
+        assert len(created) == 1
+        with pytest.raises(BleakError):
+            await created[0]
+
+    assert entity.is_on is True
+    write_state.assert_called_once()
+
+
+async def _run_overlapping_writes(
+    hass: HomeAssistant, *, fail: bool
+) -> tuple[TuyaBLESwitch, Any]:
+    """Run an Off write and an overlapping On write against a gated send.
+
+    Returns the entity and its async_write_ha_state mock after both writes
+    settle; the first write owns the pending snapshot, the second keeps it.
+    """
+    device, entity = _plug_entity(hass)
+    await entity.async_added_to_hass()
+    device.datapoints.update_from_device(
+        1, 1.0, 0, TuyaBLEDataPointType.DT_BOOL, True, b"\x01"
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated(*_args: object, **_kwargs: object) -> None:
+        started.set()
+        await release.wait()
+        if fail:
+            raise BleakError("down")
+
+    created, capture = _capture_created()
+    with (
+        patch.object(device, "send_datapoints", new=AsyncMock(side_effect=gated)),
+        patch.object(entity, "async_write_ha_state") as write_state,
+        patch.object(hass, "create_task", side_effect=capture),
+    ):
+        await entity.async_turn_off()
+        first = asyncio.ensure_future(created[0])
+        await started.wait()
+        assert entity.is_on is True
+
+        await entity.async_turn_on()
+        second = asyncio.ensure_future(created[1])
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert entity.is_on is True
+
+        release.set()
+        results = await asyncio.gather(first, second, return_exceptions=True)
+
+    if fail:
+        assert all(isinstance(result, BleakError) for result in results)
+    else:
+        assert all(result is None for result in results)
+    return entity, write_state
+
+
+async def test_overlapping_plug_writes_keep_the_first_snapshot(
+    hass: HomeAssistant,
+) -> None:
+    """Overlapping writes share one pending snapshot and settle on the last."""
+    entity, write_state = await _run_overlapping_writes(hass, fail=False)
+
+    assert entity.is_on is True
+    assert entity._pending_accepted is None
+    write_state.assert_called()
+
+
+async def test_overlapping_failed_plug_writes_restore_the_display(
+    hass: HomeAssistant,
+) -> None:
+    """Overlapping failed writes leave the accepted state on screen."""
+    entity, write_state = await _run_overlapping_writes(hass, fail=True)
+
+    assert entity.is_on is True
+    assert entity._pending_accepted is None
+    write_state.assert_called()
 
 
 async def test_plug_restore_is_skipped_for_getter_mappings(

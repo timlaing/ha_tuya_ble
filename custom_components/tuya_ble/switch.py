@@ -158,20 +158,22 @@ def find_device_function(
 
 
 def find_writable_function(
-    device: TuyaBLEDevice, codes: tuple[DPCode, ...]
+    device: TuyaBLEDevice,
+    codes: tuple[DPCode, ...],
+    dp_type: DPType | None = None,
 ) -> TuyaBLEDeviceFunction | None:
-    """Return the first writable function for *codes*."""
+    """Return the first writable function for *codes* of the given type."""
     for code in codes:
         function = device.function.get(code)
-        if function is not None:
+        if function is not None and (dp_type is None or function.type == dp_type):
             return function
     return None
 
 
 def _energy_plug_switch(device: TuyaBLEDevice) -> TuyaBLEDeviceFunction | None:
     """Return the switch function of a metering socket, if it has one."""
-    switch = find_writable_function(device, SMART_PLUG_SWITCH_CODES)
-    if switch is None or switch.type != DPType.BOOLEAN:
+    switch = find_writable_function(device, SMART_PLUG_SWITCH_CODES, DPType.BOOLEAN)
+    if switch is None:
         return None
     if not any(
         find_device_function(device, (code,)) is not None
@@ -241,6 +243,8 @@ class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
         super().__init__(hass, coordinator, device, product, switch_mapping.description)
         self._mapping = switch_mapping
         self._attr_restore = switch_mapping.restore
+        # (state shown while a write is pending, device report counter then)
+        self._pending_accepted: tuple[bool, int] | None = None
 
     @property
     def _restore_dp_id(self) -> int:
@@ -264,8 +268,11 @@ class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
         """Write a restored-state switch DP and publish the accepted state.
 
         Sockets may not report the switch back over Bluetooth, so the entity
-        state is written once the write has been accepted. A failed write
-        raises from the datapoint rollback path and publishes nothing.
+        state is written once the write has been accepted. While the write
+        is pending the entity keeps showing the last accepted state (see
+        ``is_on``); a failed write republishes that state after the
+        datapoint rollback so the display never sticks on the unconfirmed
+        value.
         """
         # Initialise a missing datapoint off, not at the requested value:
         # set_value snapshots the current value for rollback, so a failed
@@ -276,7 +283,19 @@ class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
             TuyaBLEDataPointType.DT_BOOL,
             False,
         )
-        await datapoint.set_value(value)
+        pending = self._pending_accepted
+        if pending is None:
+            pending = (bool(datapoint.value), datapoint.report_revision)
+            self._pending_accepted = pending
+        try:
+            await datapoint.set_value(value)
+        except Exception:
+            if self._pending_accepted is pending:
+                self._pending_accepted = None
+            self.async_write_ha_state()
+            raise
+        if self._pending_accepted is pending:
+            self._pending_accepted = None
         self.async_write_ha_state()
 
     @property
@@ -289,6 +308,14 @@ class TuyaBLESwitch(TuyaBLERestoreEntity, SwitchEntity):
         datapoint = self.device.datapoints[self._mapping.dp_id]
         if not datapoint:
             return False
+        # While a write is pending, show the last accepted state unless the
+        # device reported in the meantime (report_revision only advances on
+        # device reports, not on the optimistic local write).
+        if (
+            self._pending_accepted is not None
+            and datapoint.report_revision == self._pending_accepted[1]
+        ):
+            return self._pending_accepted[0]
         if (
             datapoint.dp_type
             in [TuyaBLEDataPointType.DT_RAW, TuyaBLEDataPointType.DT_BITMAP]
