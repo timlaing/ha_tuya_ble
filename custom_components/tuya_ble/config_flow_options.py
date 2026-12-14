@@ -325,6 +325,8 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         login is dropped. A saved login the advertisement no longer allows,
         such as a classic login on firmware that has switched Security V2 on,
         is replaced by the first allowed one, as verification would choose.
+        A product marked for the classic login keeps it even when no login
+        was saved, such as after the key pair was restored key by key.
         """
         entry = self.config_entry
         data = {
@@ -335,9 +337,14 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         data[CONF_LOCAL_KEY] = local_key
         if sec_key is not None:
             data[CONF_SEC_KEY] = sec_key
-            if (mode := entry.data.get(CONF_SECURITY_MODE)) is not None:
+            legacy_login = self._legacy_login(entry)
+            mode = entry.data.get(CONF_SECURITY_MODE)
+            if legacy_login or mode is not None:
                 data[CONF_SECURITY_MODE] = self._allowed_login(
-                    mode, sec_key, record, legacy_login=self._legacy_login(entry)
+                    mode or SecurityMode.CLASSIC.value,
+                    sec_key,
+                    record,
+                    legacy_login=legacy_login,
                 )
         self.hass.config_entries.async_update_entry(entry, data=data)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)

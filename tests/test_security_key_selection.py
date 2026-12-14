@@ -665,3 +665,45 @@ async def test_key_replacement_forces_classic_for_legacy_product(
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert entry.data[CONF_SECURITY_MODE] == "classic"
+
+
+@pytest.mark.parametrize(
+    ("category", "product_id", "expected"),
+    [
+        # A marked product stays on the classic login after the pair was
+        # restored key by key, even though no login was saved any more.
+        ("jtmspro", "y2yaegze", "classic"),
+        # An unmarked product keeps the previous behaviour: no saved login.
+        ("cl", "jetlwvfm", None),
+    ],
+)
+async def test_key_restoration_after_removal_follows_the_descriptor(
+    hass: HomeAssistant, category: str, product_id: str, expected: str | None
+) -> None:
+    """Removing then restoring the security key respects the descriptor."""
+    flow, entry = options_flow(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            CONF_CATEGORY: category,
+            CONF_PRODUCT_ID: product_id,
+            CONF_SECURITY_MODE: "classic",
+        },
+    )
+    result, _ = await replace_keys(hass, flow, {CONF_LOCAL_KEY: NEW_LOCAL_KEY}, ENABLED)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert CONF_SEC_KEY not in entry.data
+    assert CONF_SECURITY_MODE not in entry.data
+    result, _ = await replace_keys(
+        hass,
+        flow,
+        {CONF_LOCAL_KEY: NEW_LOCAL_KEY, CONF_SEC_KEY: NEW_SEC_KEY},
+        ENABLED,
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.data[CONF_SEC_KEY] == NEW_SEC_KEY
+    if expected is None:
+        assert CONF_SECURITY_MODE not in entry.data
+    else:
+        assert entry.data[CONF_SECURITY_MODE] == expected
