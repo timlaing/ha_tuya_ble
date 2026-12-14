@@ -80,7 +80,7 @@ Additional products:
 
 - Pulido PLD_P130 (`0qxp5u7s`): lock, held-open passage unlock, momentary Open/button, passage switch, battery and fingerprint/Bluetooth diagnostics. Uses shared lock handlers; state remains unknown until reported.
 - Pirnar Securosmart (`uyf1ewof`): read-only battery, fingerprint/Bluetooth user numbers, motor, hijack and automatic-lock diagnostics. No commands: supplied DP6 is RAW, not the BOOL used by the source patch.
-- Lock P1 (`7a4xvbtt`), Primebras Athenas (`6fibxtph`), Foxgard (`99gv5nmz`), BSTUOKEY Invisible Lock (`kpn4zaf7`) and Guard Dog BS_PLD01 (`wgv4haro`): metadata only, no mapped control or state until product-specific BLE evidence is available.
+- Lock P1 (`7a4xvbtt`), Foxgard (`99gv5nmz`), BSTUOKEY Invisible Lock (`kpn4zaf7`) and Guard Dog BS_PLD01 (`wgv4haro`): metadata only, no mapped control or state until product-specific BLE evidence is available. Primebras Athenas (`6fibxtph`) units reporting `ms` keep the metadata registration; units reporting `jtmspro` use the descriptor below.
 
 ## Smart Locks (category_id `jtmspro`)
 
@@ -106,6 +106,7 @@ New descriptors (see [DP evidence](docs/PRIMARY_LOCKS.md)):
 - **Drawer Lock** (`ahz7wpy9`, #257): battery, DP47 motor state, DP40 door status (unknown/open/closed) and last-used Bluetooth/remote-phone user IDs (disabled by default). DP71 `ble_unlock_check` is marked sensitive but no unlock command is exposed: the BLE handshake has not completed and no unlock payload was captured.
 - **KLLOQUE Fingerprint Knob Lock** (`pkhl2zbs`, #306): battery, DP40 door status (unknown/open/closed), DP47 motor state, DP46 manual-lock, DP11 anti-lock-outside and DP22 hijack diagnostics, the 4-value lock alarm, last-used fingerprint/key/Bluetooth/remote-phone user IDs (disabled by default), and the beep-volume and reverse-lock settings. No lock or unlock entity is exposed: the BLE handshake has not completed on this model, and the RAW record/key/check DPs 20/69/70/71/73 are marked sensitive.
 - **Pulido P13** (`kdq0tdbz`, #296): for units reporting `jtmspro` rather than `ms`. Battery state, DP47 motor state and DP40 door status, the 14-value lock alarm, last-used fingerprint/password/card/Bluetooth/temporary/remote-phone/remote-voice IDs (disabled by default), and the verified volume, reverse-lock, automatic-lock and auto-lock-delay settings. No lock or unlock command is exposed: DP47 is status-only, the RAW key/check DPs 61/71/73 are marked sensitive, and no BLE report or unlock payload was captured.
+- **Primebras Athenas Lock** (`6fibxtph` as `jtmspro`, #329): lock state on DP47 with door status on DP40, battery, the 15-value lock alarm, motor-state diagnostic, DP24 doorbell event, auto-lock delay (0–1800 s), beep-volume and language selects, and manual/automatic-lock switches, ported from ha-tuya-ble/ha_tuya_ble#373 where reporting was verified on hardware; lock/unlock actuation was not tested upstream. DP28 has been observed reporting value 11, outside the two mapped language options. Connecting needs the legacy key derivation tracked in #311 (this fork needs no FD50 product list: framing follows the advertisement).
 
 Timestamped unlock needs the cloud `ble_unlock_check` captured during initial setup;
 an older entry can refresh it through **Refresh the lock unlock check** in the
