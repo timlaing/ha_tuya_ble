@@ -342,3 +342,67 @@ async def test_async_refresh_clears_previous_error(hass: HomeAssistant) -> None:
     )
     await manager.async_refresh()
     assert manager.last_cloud_error is None
+
+
+async def test_force_update_clears_stale_cloud_error(
+    hass: HomeAssistant,
+) -> None:
+    """A successful forced reload forgets a stale empty-account reason."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._last_cloud_error = CLOUD_ERROR_NO_DEVICES
+    device_map: dict[str, Any] = {}
+    device = SimpleNamespace(id="device", uuid="uuid")
+
+    def populate() -> None:
+        device_map["device"] = device
+
+    manager._manager = cast(
+        Any,
+        SimpleNamespace(
+            update_device_cache=Mock(side_effect=populate),
+            device_map=device_map,
+        ),
+    )
+    assert await manager.get_cloud_device_by_uuid("uuid", force_update=True) is device
+    assert manager.last_cloud_error is None
+
+
+async def test_force_update_records_cloud_error_on_miss(
+    hass: HomeAssistant,
+) -> None:
+    """A failed forced reload records its classified reason for the flow."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    manager._manager = cast(
+        Any,
+        SimpleNamespace(
+            update_device_cache=Mock(
+                side_effect=ApiRequestException(
+                    error_code="60009001", error_message="denied"
+                )
+            ),
+            device_map={},
+        ),
+    )
+    assert await manager.get_cloud_device_by_uuid("missing", force_update=True) is None
+    assert manager.last_cloud_error == CLOUD_ERROR_PERMISSION_DENIED
+
+
+async def test_force_update_failure_keeps_cached_match(
+    hass: HomeAssistant,
+) -> None:
+    """A failed forced reload still resolves an independently cached device."""
+    manager = HASSTuyaBLEDeviceManager(hass, {})
+    device = SimpleNamespace(id="device", uuid="uuid")
+    manager._manager = cast(
+        Any,
+        SimpleNamespace(
+            update_device_cache=Mock(
+                side_effect=ApiRequestException(
+                    error_code="28841002", error_message="expired"
+                )
+            ),
+            device_map={"device": device},
+        ),
+    )
+    assert await manager.get_cloud_device_by_uuid("uuid", force_update=True) is device
+    assert manager.last_cloud_error == CLOUD_ERROR_PERMISSION_DENIED

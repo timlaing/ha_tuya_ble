@@ -528,7 +528,7 @@ class HASSTuyaBLEDeviceManager:
 
         self._account_lookup_failed = False
         if force_update:
-            await self._hass.async_add_executor_job(self._manager.update_device_cache)
+            await self._async_reload_device_cache()
 
         matches = [
             device
