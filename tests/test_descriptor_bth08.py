@@ -57,7 +57,7 @@ def _device(hass: HomeAssistant) -> tuple[TuyaBLEDevice, TuyaBLECoordinator]:
 
 
 def test_bth08_descriptor_scope() -> None:
-    """Only the verified BTH08 datapoints are mapped."""
+    """The mapped BTH08 datapoint set."""
     assert get_mapped_dp_ids(CATEGORY, PRODUCT_ID) == frozenset({
         1,
         2,

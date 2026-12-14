@@ -1,9 +1,8 @@
-# BTH08 Smart Meat Thermometer. Ported from the hardware-tested
+# BTH08 Smart Meat Thermometer. Ported from
 # ha-tuya-ble/ha_tuya_ble#372: DP1 battery %, probes on DP2-DP5, DP28 and
 # DP29 (0.1 degC), targets on DP10-DP13/36/37, minute countdowns on
 # DP24-DP27/40/41, presence bitmap DP16, alarm bitmaps DP22/DP23 and the
-# DP44 silence command. Other alarm slots use the inferred six-bit layout;
-# simultaneous alarms remain unverified.
+# DP44 silence command. Other alarm slots use the inferred six-bit layout.
 category: swtz
 product_id: o3nnpkat
 device_name: BTH08 Smart Meat Thermometer
