@@ -42,3 +42,4 @@ entities:
       translation_key: automatic_lock
       name: Automatic lock
       entity_category: diagnostic
+security_mode: classic

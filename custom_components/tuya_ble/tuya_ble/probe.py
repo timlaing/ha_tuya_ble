@@ -905,6 +905,8 @@ async def async_detect_v4_credentials(
     credentials: TuyaBLEDeviceCredentials,
     expected_dp_ids: frozenset[int],
     stages: list[ProbeStage] | None = None,
+    *,
+    legacy_login: bool = False,
 ) -> TuyaBLEDeviceCredentials | None:
     """Verify a handshake profile and login channel, releasing each link.
 
@@ -914,7 +916,8 @@ async def async_detect_v4_credentials(
     when the device never answered a device-info request on the previous
     one: an answer proves the device accepted that key. A cloud match alone
     is not verification. Never provision an unbound device, write datapoints
-    or accept a profile without authenticated status data.
+    or accept a profile without authenticated status data. When
+    ``legacy_login`` is set, only the classic channel is tried.
     """
     info = decode_tuya_ble_advertisement(advertisement)
     # The bound state comes from the encrypted DEVICE_INFO reply, not the
@@ -924,7 +927,10 @@ async def async_detect_v4_credentials(
             stages.append(ProbeStage.INELIGIBLE)
         return None
     for mode in security_modes(
-        info.security_v2, info.security_v2_enabled, credentials.sec_key
+        info.security_v2,
+        info.security_v2_enabled,
+        credentials.sec_key,
+        legacy_login=legacy_login,
     ):
         verified, answered = await _async_detect_with_login(
             ble_device, advertisement, credentials, expected_dp_ids, mode, stages

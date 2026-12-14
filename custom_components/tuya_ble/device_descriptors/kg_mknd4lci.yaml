@@ -122,3 +122,4 @@ entities:
         when: fingerbot.mode.in_program_mode
 device_name: Fingerbot Plus
 model_name: mknd4lci
+security_mode: classic

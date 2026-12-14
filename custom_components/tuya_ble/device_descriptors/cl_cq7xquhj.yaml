@@ -20,3 +20,4 @@ entities:
       unit: "%"
       state_class: measurement
       entity_category: diagnostic
+security_mode: classic

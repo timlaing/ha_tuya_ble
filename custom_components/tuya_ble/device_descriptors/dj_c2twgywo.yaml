@@ -32,3 +32,4 @@ entities:
       icon: mdi:stairs-up
       entity_category: config
       options: [full, gradual, following, flowing]
+security_mode: classic

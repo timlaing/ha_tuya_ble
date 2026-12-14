@@ -10,3 +10,4 @@ entities:
       tilt_dp_id: 101
 device_name: AOK AM24 Venetian Blinds Motor
 model_name: dy4dh1q0
+security_mode: classic
