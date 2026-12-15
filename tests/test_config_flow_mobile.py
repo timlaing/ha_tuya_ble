@@ -252,6 +252,22 @@ def test_fallback_only_when_needed(
     assert needs_mobile_login(cast(Any, advert), creds, error) is expected
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ("v4_failed_missing_key", True),
+        ("v4_failed_credentials", True),
+        ("v4_failed_no_reply", True),
+        ("v4_failed_connect", False),
+    ],
+)
+def test_classic_seckey_product_offers_mobile_login(error: str, expected: bool) -> None:
+    """The classic SecKey product (#257) offers the app login for its key pair."""
+    advert = SimpleNamespace(protocol_version=3, security_v2=False)
+    creds = make_credentials(category="jtmspro", product_id="ahz7wpy9")
+    assert needs_mobile_login(cast(Any, advert), creds, error) is expected
+
+
 async def test_successful_fallback_persists_keys_not_login(hass: HomeAssistant) -> None:
     """The mobile key pair verifies using the normal probe, then loads offline."""
     flow, _ = await eligible_flow(hass)

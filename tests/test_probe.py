@@ -1053,6 +1053,7 @@ async def test_classic_detection_tries_bounded_profiles(
         _uuid: str,
         _expected: frozenset[int],
         _stages: list[Any] | None = None,
+        **_kwargs: Any,
     ) -> ProbeOutcome:
         seen.append(candidate.connection_profile)
         return outcomes[len(seen) - 1]
@@ -1088,6 +1089,7 @@ async def test_classic_detection_stops_after_recorded_pair_refusal(
         _uuid: str,
         _expected: frozenset[int],
         stages: list[Any] | None = None,
+        **_kwargs: Any,
     ) -> ProbeOutcome:
         seen.append(candidate.connection_profile)
         assert stages is not None
@@ -1101,6 +1103,127 @@ async def test_classic_detection_stops_after_recorded_pair_refusal(
     )
     assert result is None
     assert seen == [None]
+
+
+@pytest.mark.parametrize("sec_key", [None, "short"])
+async def test_classic_detection_forced_v2_needs_sec_key_without_io(
+    monkeypatch: pytest.MonkeyPatch, sec_key: str | None
+) -> None:
+    """A descriptor-forced SecKey login (#257) is not attempted without the key."""
+    ble, adv = _input()
+    credentials = make_credentials()
+    credentials.sec_key = sec_key
+    calls: list[Any] = []
+
+    async def fake_probe(*_args: Any, **_kwargs: Any) -> ProbeOutcome:
+        calls.append(_args)
+        return ProbeOutcome.MATCHED
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    stages: list[ProbeStage] = []
+    result = await async_detect_classic_credentials(
+        ble,
+        adv,
+        credentials,
+        frozenset({1}),
+        stages,
+        forced_security_mode=SecurityMode.V2,
+    )
+    assert result is None
+    assert stages == [ProbeStage.MISSING_SEC_KEY]
+    assert not calls
+
+
+async def test_classic_detection_forced_v2_keeps_sec_key_and_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SecKey login (#257) reaches the probe with its key and mode intact."""
+    ble, adv = _input()
+    credentials = make_credentials()
+    credentials.sec_key = "1234567890abcdef"
+    seen: list[tuple[SecurityMode | None, str | None]] = []
+
+    async def fake_probe(
+        _ble: BLEDevice,
+        _adv: AdvertisementData,
+        candidate: Any,
+        _uuid: str,
+        _expected: frozenset[int],
+        _stages: list[Any] | None = None,
+        **_kwargs: Any,
+    ) -> ProbeOutcome:
+        seen.append((candidate.security_mode, candidate.sec_key))
+        return ProbeOutcome.MATCHED
+
+    monkeypatch.setattr(probe_module, "async_probe_authenticated_status", fake_probe)
+    result = await async_detect_classic_credentials(
+        ble,
+        adv,
+        credentials,
+        frozenset({1}),
+        forced_security_mode=SecurityMode.V2,
+    )
+    assert seen == [(SecurityMode.V2, "1234567890abcdef")]
+    assert result is not None
+    assert result.security_mode is SecurityMode.V2
+    assert result.sec_key == "1234567890abcdef"
+    assert result.protocol_version == 3
+    # The caller's record is never mutated.
+    assert credentials.security_mode is None
+
+
+async def test_probe_forced_v2_applies_mode_to_a_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A forced SecKey login (#257) is applied to a copy and explains a missing key."""
+    ble, adv = _input()
+    credentials = make_credentials()
+    seen: list[Any] = []
+
+    async def fake_async_probe(
+        _ble: BLEDevice,
+        _adv: AdvertisementData,
+        candidate: Any,
+        _uuid: str,
+        _expected: frozenset[int],
+    ) -> tuple[ProbeOutcome, ProbeStage]:
+        seen.append(candidate)
+        return ProbeOutcome.INCONCLUSIVE, ProbeStage.DEVICE_INFO
+
+    monkeypatch.setattr(probe_module, "_async_probe", fake_async_probe)
+    stages: list[ProbeStage] = []
+    result = await async_probe_authenticated_status(
+        ble,
+        adv,
+        credentials,
+        credentials.uuid,
+        frozenset({1}),
+        stages,
+        forced_security_mode=SecurityMode.V2,
+    )
+    assert result is ProbeOutcome.INCONCLUSIVE
+    assert seen[0].security_mode is SecurityMode.V2
+    assert seen[0] is not credentials
+    assert credentials.security_mode is None
+    assert stages == [ProbeStage.MISSING_SEC_KEY]
+
+
+def test_probe_credentials_strip_sec_key_unless_forced_v2() -> None:
+    """Classic advertisements strip the sec_key; a forced SecKey login keeps it."""
+    _ble, adv = _input()
+    credentials = make_credentials()
+    credentials.sec_key = "1234567890abcdef"
+    expected = frozenset({1})
+
+    stripped = probe_module._probe_credentials(adv, credentials, expected)
+    assert stripped is not None
+    assert stripped.sec_key is None
+
+    credentials.security_mode = SecurityMode.V2
+    forced = probe_module._probe_credentials(adv, credentials, expected)
+    assert forced is not None
+    assert forced.sec_key == "1234567890abcdef"
+    assert forced.security_mode is SecurityMode.V2
 
 
 async def test_classic_detection_never_logs_secrets(

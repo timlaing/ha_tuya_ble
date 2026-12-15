@@ -24,6 +24,8 @@ from bleak_retry_connector import (
 )
 
 from .advertisement import (
+    TuyaBLEAdvertisementInfo,
+    TuyaBLEClassicRecord,
     decode_classic_record,
     decode_fd50_identity_record,
     decode_tuya_ble_advertisement,
@@ -39,7 +41,7 @@ from .const import (
 from .datapoints import TuyaBLEDataPoint
 from .exceptions import TuyaBLEDataFormatError, TuyaBLEDeviceError
 from .manager import TuyaBLEDeviceCredentials
-from .security import security_modes
+from .security import is_valid_sec_key, security_modes
 
 _LOGGER = logging.getLogger(__name__)
 PROBE_TIMEOUT = 12
@@ -677,12 +679,24 @@ async def async_probe_authenticated_status(
     pairing_uuid: str,
     expected_dp_ids: frozenset[int],
     stages: list[ProbeStage] | None = None,
+    *,
+    forced_security_mode: SecurityMode | None = None,
 ) -> ProbeOutcome:
     """Match only after encrypted device-info, session confirmation and expected DPs.
 
     Timeouts and silent disconnects are retryable with a fresh connection
     and ephemeral credentials. Append the failed stage to ``stages`` when given.
+    ``forced_security_mode`` is the descriptor's login channel for classic
+    products whose firmware uses the SecKey login on the classic transport.
     """
+    if (
+        forced_security_mode is SecurityMode.V2
+        and credentials.security_mode is not SecurityMode.V2
+    ):
+        # Carry the forced login on a copy; the caller's record stays intact.
+        forced = copy.copy(credentials)
+        forced.security_mode = SecurityMode.V2
+        credentials = forced
     outcome, stage = await _async_probe(
         ble_device, advertisement, credentials, pairing_uuid, expected_dp_ids
     )
@@ -699,11 +713,16 @@ def _explain_stage(
     """Blame a missing sec_key when a Security V2 device never answered.
 
     The classic login is still attempted, because the Security V2 flag is not
-    proven for every firmware, but its silent failure is then explained.
+    proven for every firmware, but its silent failure is then explained. A
+    classic product whose descriptor forces the SecKey login needs the key
+    even though its advertisement cannot announce Security V2.
     """
+    if stage not in (ProbeStage.CREDENTIALS, ProbeStage.DEVICE_INFO):
+        return stage
+    if credentials.security_mode is SecurityMode.V2 and credentials.sec_key is None:
+        return ProbeStage.MISSING_SEC_KEY
     if (
         credentials.sec_key is None
-        and stage in (ProbeStage.CREDENTIALS, ProbeStage.DEVICE_INFO)
         and (info := decode_tuya_ble_advertisement(advertisement)) is not None
         and info.security_v2
     ):
@@ -797,7 +816,10 @@ def _probe_credentials(
     protocol 4 relies on the bound flag of the encrypted DEVICE_INFO reply,
     which is checked before any pair request is sent. A bound classic record
     whose identity does not decrypt (#155) is still probed: the authenticated
-    read is the proof, not the advertisement.
+    read is the proof, not the advertisement. A classic product whose
+    descriptor forces the SecKey login keeps its sec_key: the classic
+    advertisement cannot announce Security V2, but the firmware still expects
+    the flags-14/15 login (#257).
     """
     info = decode_tuya_ble_advertisement(advertisement) or decode_classic_record(
         advertisement
@@ -806,6 +828,8 @@ def _probe_credentials(
         return None
     if info.protocol_version != 4 and not info.is_bound:
         return None
+    if credentials.security_mode is SecurityMode.V2:
+        return credentials
     if not info.security_v2 and credentials.sec_key is not None:
         # Only an advertised Security V2 channel may use the cloud sec_key.
         # A shallow copy keeps the caller's record intact.
@@ -847,35 +871,98 @@ async def async_detect_classic_credentials(
     credentials: TuyaBLEDeviceCredentials,
     expected_dp_ids: frozenset[int],
     stages: list[ProbeStage] | None = None,
+    *,
+    forced_security_mode: SecurityMode | None = None,
 ) -> TuyaBLEDeviceCredentials | None:
     """Verify a classic device with a bounded set of handshake variants.
 
     The advertisement's protocol marker selects the default device-info frame,
     but some classic firmware only answers the Tuya app's marker-0x20 frame.
-    Each variant gets one fresh connection and the legacy login derivation:
-    a classic A201 record cannot announce the Security V2 channel, so a cloud
-    ``sec_key`` is never used here. A variant is saved only after the same
-    authenticated status read as any other probe. Returns a detached copy of
-    the credentials carrying the verified profile and login, or None.
+    Each variant gets one fresh connection. A classic A201 record cannot
+    announce the Security V2 channel, so the classic login is used unless the
+    product descriptor forces the SecKey login, in which case only that login
+    is tried on the classic transport (#257); without a valid ``sec_key`` no
+    connection is attempted and the missing key is reported instead. A variant
+    is saved only after the same authenticated status read as any other probe.
+    Returns a detached copy carrying the verified profile and login, or None.
     """
     info = decode_tuya_ble_advertisement(advertisement) or decode_classic_record(
         advertisement
     )
+    modes = _classic_probe_modes(
+        info, credentials, expected_dp_ids, forced_security_mode, stages
+    )
+    if info is None or modes is None:
+        return None
+    for mode in modes:
+        verified, rejected = await _async_detect_classic_profiles(
+            ble_device, advertisement, credentials, info, expected_dp_ids, mode, stages
+        )
+        if verified is not None:
+            return verified
+        if rejected:
+            # The device decrypted the request and refused this identity;
+            # another frame variant cannot make the same keys match.
+            return None
+    return None
+
+
+def _classic_probe_modes(
+    info: TuyaBLEAdvertisementInfo | TuyaBLEClassicRecord | None,
+    credentials: TuyaBLEDeviceCredentials,
+    expected_dp_ids: frozenset[int],
+    forced_security_mode: SecurityMode | None,
+    stages: list[ProbeStage] | None,
+) -> tuple[SecurityMode, ...] | None:
+    """Return the login channels to try, recording why there are none.
+
+    A forced SecKey login without a valid ``sec_key`` stops before any
+    connection: the classic login cannot succeed on such firmware (#257),
+    and a doomed attempt only spends the device's wrong-key counter.
+    """
     if info is None or info.protocol_version == 4 or not expected_dp_ids:
         if stages is not None:
             stages.append(ProbeStage.INELIGIBLE)
         return None
+    if forced_security_mode is SecurityMode.V2 and (
+        credentials.sec_key is None or not is_valid_sec_key(credentials.sec_key)
+    ):
+        if stages is not None:
+            stages.append(ProbeStage.MISSING_SEC_KEY)
+        return None
+    if forced_security_mode is not None:
+        return (forced_security_mode,)
+    return (SecurityMode.CLASSIC,)
+
+
+async def _async_detect_classic_profiles(
+    ble_device: BLEDevice,
+    advertisement: AdvertisementData,
+    credentials: TuyaBLEDeviceCredentials,
+    info: TuyaBLEAdvertisementInfo | TuyaBLEClassicRecord,
+    expected_dp_ids: frozenset[int],
+    mode: SecurityMode,
+    stages: list[ProbeStage] | None,
+) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
+    """Try each classic frame shape once with one login channel.
+
+    Returns the verified credentials, or None with whether the device
+    explicitly refused the identity (which ends detection).
+    """
     for profile in CLASSIC_CONNECTION_PROFILES:
         _LOGGER.debug(
-            "%s: Verifying classic connection profile %s",
+            "%s: Verifying classic connection profile %s with the %s login",
             ble_device.address,
             profile or "default",
+            mode.value,
         )
-        # A detached copy: never mutate the caller's or the SDK's cached record.
+        # A detached copy: never mutate the caller's or the SDK's record.
         candidate = copy.copy(credentials)
         candidate.connection_profile = profile
-        candidate.security_mode = SecurityMode.CLASSIC
+        candidate.security_mode = mode
         attempt_stages: list[ProbeStage] = []
+        # The candidate already carries the login mode, so the probe
+        # keeps a SecKey login's sec_key without an extra argument.
         outcome = await async_probe_authenticated_status(
             ble_device,
             advertisement,
@@ -888,15 +975,13 @@ async def async_detect_classic_credentials(
             stages.extend(attempt_stages)
         if outcome == ProbeOutcome.MATCHED:
             candidate.protocol_version = info.protocol_version
-            return candidate
+            return candidate, False
         if outcome == ProbeOutcome.REJECTED or (
             # Cleanup may replace the outcome, so the recorded stage decides.
             ProbeStage.PAIR_REJECTED in attempt_stages
         ):
-            # The device decrypted the request and refused this identity;
-            # another frame variant cannot make the same keys match.
-            return None
-    return None
+            return None, True
+    return None, False
 
 
 async def async_detect_v4_credentials(

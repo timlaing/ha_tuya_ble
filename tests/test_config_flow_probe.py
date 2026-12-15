@@ -30,6 +30,7 @@ from custom_components.tuya_ble.config_flow import (
     PROBE_MAX_CANDIDATES,
     TuyaBLEConfigFlow,
     _forced_classic_login,
+    _forced_security_mode,
 )
 from custom_components.tuya_ble.config_flow_state import probe_state as _probe_state
 from custom_components.tuya_ble.const import (
@@ -39,7 +40,7 @@ from custom_components.tuya_ble.const import (
     CONF_UUID,
     DOMAIN,
 )
-from custom_components.tuya_ble.tuya_ble import TuyaBLEDeviceCredentials
+from custom_components.tuya_ble.tuya_ble import SecurityMode, TuyaBLEDeviceCredentials
 from custom_components.tuya_ble.tuya_ble.probe import ProbeOutcome
 from tests.conftest import FakeBLEAddress, make_credentials
 from tests.test_config_flow import (
@@ -831,7 +832,7 @@ async def test_probe_number_is_published_before_the_probe(hass: HomeAssistant) -
     )
     seen: list[dict[str, str]] = []
 
-    async def record_probe(*_args: Any) -> ProbeOutcome:
+    async def record_probe(*_args: Any, **_kwargs: Any) -> ProbeOutcome:
         assert flow._probe_progress_placeholders is not None
         seen.append(dict(flow._probe_progress_placeholders))
         return ProbeOutcome.REJECTED
@@ -1553,3 +1554,12 @@ def test_forced_classic_login_follows_descriptor() -> None:
     assert _forced_classic_login("jtmspro", "dappsdq4") is False
     assert _forced_classic_login(None, "y2yaegze") is False
     assert _forced_classic_login("jtmspro", "unknown") is False
+
+
+def test_forced_security_mode_follows_descriptor() -> None:
+    """The SecKey classic product (#257) forces v2; unmarked products do not."""
+    assert _forced_security_mode("jtmspro", "ahz7wpy9") is SecurityMode.V2
+    assert _forced_security_mode("jtmspro", "y2yaegze") is SecurityMode.CLASSIC
+    assert _forced_security_mode("jtmspro", "dappsdq4") is None
+    assert _forced_security_mode(None, "ahz7wpy9") is None
+    assert _forced_security_mode("jtmspro", "unknown") is None

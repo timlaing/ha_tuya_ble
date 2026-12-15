@@ -95,10 +95,17 @@ from .tuya_ble import (
 
 def _forced_classic_login(category: str | None, product_id: str | None) -> bool:
     """Return whether the product descriptor forces the classic login."""
+    return _forced_security_mode(category, product_id) is SecurityMode.CLASSIC
+
+
+def _forced_security_mode(
+    category: str | None, product_id: str | None
+) -> SecurityMode | None:
+    """Return the login channel the product descriptor forces, if any."""
     if not category or not product_id:
-        return False
+        return None
     device = get_registry().get(category, product_id)
-    return device is not None and device.security_mode is SecurityMode.CLASSIC
+    return None if device is None else device.security_mode
 
 
 def _probe_expected_dp_ids(
@@ -879,6 +886,13 @@ class TuyaBLEConfigFlow(
         expected_dp_ids: frozenset[int],
     ) -> ProbeOutcome:
         """Retry a timeout or silent disconnect once, using a fresh probe."""
+        if (
+            _forced_security_mode(credentials.category, credentials.product_id)
+            is SecurityMode.V2
+        ):
+            # The SecKey login (#257) travels on the credentials copy; the
+            # caller's record (and a classic login) stay untouched.
+            credentials = replace(credentials, security_mode=SecurityMode.V2)
         for attempt in range(2):
             self._abort_if_flow_removed()
             try:
@@ -966,6 +980,9 @@ class TuyaBLEConfigFlow(
                 credentials,
                 _probe_expected_dp_ids(credentials),
                 stages=stages,
+                forced_security_mode=_forced_security_mode(
+                    credentials.category, credentials.product_id
+                ),
             )
             self._abort_if_flow_removed()
             if verified is not None:

@@ -28,9 +28,12 @@ DEVICE_INFO reply.
   a larger MTU: the frame is still sent in 20-byte fragments.
 - On a classic device every other profile sends an empty DEVICE_INFO payload.
   Protocol 4 fills it with the selected safe capacity instead.
-- These variants always use the classic login (security flags 4/5). A classic
-  A201 record cannot announce the Security V2 channel, so a cloud `sec_key` is
-  never used here.
+- These variants use the classic login (security flags 4/5) unless the product
+  descriptor forces the SecKey login. A classic A201 record cannot announce
+  the Security V2 channel, but some classic firmware still expects the
+  flags-14/15 login keyed with the cloud `sec_key` (#257); for such a product
+  only that login is tried, on the same bounded frame shapes, and a missing
+  `sec_key` stops verification before any connection is attempted.
 
 Setup tries the shapes in a fixed order, each on its own fresh connection:
 default, then `v2_app`, then `v2_20` (`CLASSIC_CONNECTION_PROFILES`). A shape is
@@ -47,19 +50,20 @@ keeps its wrong-key counter bounded.
 Each attempt records the furthest stage it reached (`ProbeStage`). Setup picks
 its message from the furthest stage of all attempts.
 
-| Stage           | Meaning                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ineligible`    | The advertisement could not be decoded or advertises an unbound classic identity, it is a protocol-4 device, or no datapoint mapping exists for the product. Nothing was tried. |
-| `credentials`   | The pairing request could not be built from the stored credentials (for example an over-long identity). No I/O was attempted.                                                   |
-| `connect`       | No connection: the device was not found, out of range, a proxy was unavailable, or the previous probe's cleanup was not confirmed.                                              |
-| `notify`        | Connected, but subscribing to notifications or configuring the fragment capacity failed.                                                                                        |
-| `device_info`   | DEVICE_INFO got no usable reply: the device stayed silent, the login key did not decrypt it, or the reply was malformed.                                                        |
-| `unbound`       | The encrypted DEVICE_INFO reply reports that the device is not bound to an account. The probe stops before any pair request.                                                    |
-| `unsupported`   | The DEVICE_INFO reply reports a protocol version other than 3 or 4.                                                                                                             |
-| `pair`          | PAIR was sent but no reply arrived before the deadline or a disconnect. This is not a refusal.                                                                                  |
-| `pair_rejected` | The device answered PAIR with a result other than `0` (accepted) or `2` (already paired). It decrypted the request and refused this identity.                                   |
-| `status`        | PAIR was accepted, but the status query was not accepted or answered. On protocol 3 the acknowledgement is required; protocol 4 may report datapoints without it.               |
-| `datapoints`    | The status query was accepted, but no report containing a mapped datapoint arrived before the probe's overall deadline (12 seconds).                                            |
+| Stage             | Meaning                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ineligible`      | The advertisement could not be decoded or advertises an unbound classic identity, it is a protocol-4 device, or no datapoint mapping exists for the product. Nothing was tried. |
+| `credentials`     | The pairing request could not be built from the stored credentials (for example an over-long identity). No I/O was attempted.                                                   |
+| `connect`         | No connection: the device was not found, out of range, a proxy was unavailable, or the previous probe's cleanup was not confirmed.                                              |
+| `notify`          | Connected, but subscribing to notifications or configuring the fragment capacity failed.                                                                                        |
+| `device_info`     | DEVICE_INFO got no usable reply: the device stayed silent, the login key did not decrypt it, or the reply was malformed.                                                        |
+| `missing_sec_key` | The login needs a `sec_key` the cloud record does not carry, so no connection was attempted (the app login can fetch the matching key pair).                                    |
+| `unbound`         | The encrypted DEVICE_INFO reply reports that the device is not bound to an account. The probe stops before any pair request.                                                    |
+| `unsupported`     | The DEVICE_INFO reply reports a protocol version other than 3 or 4.                                                                                                             |
+| `pair`            | PAIR was sent but no reply arrived before the deadline or a disconnect. This is not a refusal.                                                                                  |
+| `pair_rejected`   | The device answered PAIR with a result other than `0` (accepted) or `2` (already paired). It decrypted the request and refused this identity.                                   |
+| `status`          | PAIR was accepted, but the status query was not accepted or answered. On protocol 3 the acknowledgement is required; protocol 4 may report datapoints without it.               |
+| `datapoints`      | The status query was accepted, but no report containing a mapped datapoint arrived before the probe's overall deadline (12 seconds).                                            |
 
 The probe outcome is separate from the stage: `matched` requires all of the
 above, `retryable` covers timeouts and silent disconnects (so a caller can retry
@@ -71,13 +75,17 @@ that the credentials match.
 
 When a request waits for its reply, the integration registers a future for that
 packet's sequence number. If the link drops first, `_cancel_pending_responses()`
-fails every pending future with `TuyaBLEDeviceError(0)`. Its text reads
-"BLE device returned error code 0", but the device never sent a result of `0`: a
-result of `0` is success. The same sentinel is raised locally for other
-client-side failures, such as no connected client, a missing login or session
-key, an unusable local key, or an unsupported command. Treat "error code 0" as
-"the request was abandoned locally" and inspect the link or the keys, not the
-device's application error.
+fails every pending future with `TuyaBLEConnectionLostError` ("BLE connection
+lost before the device responded"). The device never sent a result: the
+disconnect cancelled the wait, and the debug log names the pending command,
+e.g. `FUN_SENDER_DEVICE_INFO`. `TuyaBLEConnectionLostError` subclasses
+`TuyaBLEDeviceError`, so existing handlers still catch it, but its message must
+not be read as a device-reported error. Older logs instead show
+"BLE device returned error code 0" for the same event; treat that as "the
+request was abandoned locally" and inspect the link or the keys. The same
+sentinel is raised locally for other client-side failures, such as no connected
+client, a missing login or session key, an unusable local key, or an
+unsupported command.
 
 A real device error is a non-zero result byte in a response: the PAIR result
 (`0` accepted, `2` already paired, anything else refused), the status result, or

@@ -25,6 +25,7 @@ from .const import (
     CONF_SEC_KEY,
     CONF_UUID,
 )
+from .device_registry import get_registry
 from .mobile_cloud import (
     REGIONS,
     MobileLogin,
@@ -34,6 +35,7 @@ from .mobile_cloud import (
 )
 from .mobile_snapshot import filter_mobile_snapshot
 from .tuya_ble import (
+    SecurityMode,
     TuyaBLEAdvertisementInfo,
     TuyaBLEDeviceCredentials,
     is_valid_sec_key,
@@ -62,17 +64,36 @@ def _is_email(value: str) -> bool:
     )
 
 
+def _descriptor_forces_v2(credentials: TuyaBLEDeviceCredentials) -> bool:
+    """Return whether the product descriptor forces the SecKey login (#257)."""
+    descriptor = get_registry().get(credentials.category, credentials.product_id)
+    return descriptor is not None and descriptor.security_mode is SecurityMode.V2
+
+
 def needs_mobile_login(
     advertisement: TuyaBLEAdvertisementInfo,
     credentials: TuyaBLEDeviceCredentials,
     error: str,
 ) -> bool:
-    """Do not request account passwords for generic Bluetooth range failures."""
-    return (
+    """Do not request account passwords for generic Bluetooth range failures.
+
+    Besides FD50 devices advertising Security V2 without a cloud sec_key, a
+    classic product whose descriptor forces the SecKey login (#257) also
+    qualifies: its advertisement cannot announce Security V2, and the mobile
+    API returns the matching local_key/sec_key pair the login needs.
+    """
+    if (
         advertisement.protocol_version == 4
         and advertisement.security_v2
         and (credentials.sec_key is None or not is_valid_sec_key(credentials.sec_key))
         and error in ("v4_failed_missing_key", "v4_failed_credentials")
+    ):
+        return True
+    return (
+        advertisement.protocol_version != 4
+        and _descriptor_forces_v2(credentials)
+        and error
+        in ("v4_failed_missing_key", "v4_failed_credentials", "v4_failed_no_reply")
     )
 
 
@@ -355,8 +376,15 @@ class _MobileLoginMixin:
                 flow._abort_if_flow_removed()  # pylint: disable=protected-access
         flow._probe_discovery = discovery  # pylint: disable=protected-access
         flow._probe_advertisement = advertisement  # pylint: disable=protected-access
+        # Classic products verify through the classic detector, which now
+        # also honours a descriptor-forced SecKey login (#257).
+        verify = (
+            flow._async_verify_v4  # pylint: disable=protected-access
+            if getattr(advertisement, "protocol_version", 4) == 4
+            else flow._async_verify_classic  # pylint: disable=protected-access
+        )
         flow._probe_task = flow.hass.async_create_task(  # pylint: disable=protected-access
-            flow._async_verify_v4(discovery, result.credentials)  # pylint: disable=protected-access
+            verify(discovery, result.credentials)
         )
         flow._probe_task.add_done_callback(_consume_probe_result)  # pylint: disable=protected-access
         return await flow.async_step_probe()
