@@ -271,6 +271,24 @@ def test_options_legacy_login_follows_the_descriptor() -> None:
     )
 
 
+def test_options_forced_v2_login_follows_the_descriptor() -> None:
+    """The SecKey classic product (#257) keeps v2 in the options flow."""
+    forced = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_CATEGORY: "jtmspro", CONF_PRODUCT_ID: "ahz7wpy9"},
+    )
+    unknown = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_CATEGORY: "jtmspro", CONF_PRODUCT_ID: "dappsdq4"},
+    )
+    assert TuyaBLEOptionsFlow._forced_v2_login(forced) is True
+    assert TuyaBLEOptionsFlow._forced_v2_login(unknown) is False
+    assert (
+        TuyaBLEOptionsFlow._allowed_login("classic", SEC_KEY, None, forced_v2=True)
+        == "v2"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Probe-driven selection
 # ---------------------------------------------------------------------------

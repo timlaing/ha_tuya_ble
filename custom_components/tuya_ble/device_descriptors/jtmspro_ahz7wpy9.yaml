@@ -1,5 +1,8 @@
 # Issue 257 cloud schema only: the BLE handshake has not completed, so there is
-# no report, unlock capture or physical test.
+# no report, unlock capture or physical test. This product's firmware uses
+# the SecKey login (security levels 14/15) on the classic transport, so setup
+# forces that login channel; without a sec_key from the mobile API or manual
+# entry, verification cannot proceed.
 # DP8 residual_electricity VALUE 0..100, scale 0, step 1, %, status only.
 # DP19 unlock_ble VALUE 0..999, user-id diagnostic, status only.
 # DP40 closed_opened ENUM, 3 schema values, status only.
@@ -13,6 +16,7 @@ category: jtmspro
 product_id: ahz7wpy9
 device_name: Drawer Lock
 model_name: ahz7wpy9
+security_mode: v2
 sensitive_dp_ids: [71]
 entities:
   binary_sensor:

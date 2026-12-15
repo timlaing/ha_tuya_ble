@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Fixed
+
+- **SecKey login on the classic transport for the Drawer Lock (`jtmspro` / `ahz7wpy9`, #257)**: this product's firmware expects the flags-14/15 login keyed with the cloud `sec_key` even though its classic A201 advertisement cannot announce Security V2, so it dropped the link right after DEVICE_INFO. The descriptor now forces that login channel (`security_mode: v2`); setup tries it on the bounded classic frame shapes, stores the key when the login verifies (or the descriptor forces it), and offers the app login that fetches the matching local_key/sec_key pair when the cloud record carries no `sec_key`. No lock or unlock command is exposed yet.
+
 ## [2.14.0] - 2026-12-14
 
 ### Added

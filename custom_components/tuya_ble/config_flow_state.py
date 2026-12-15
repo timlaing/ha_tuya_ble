@@ -34,9 +34,11 @@ from .const import (
     CONF_UUID,
     DOMAIN,
 )
+from .device_registry import get_registry
 from .tuya_ble import (
     MANUFACTURER_DATA_ID,
     SERVICE_UUIDS,
+    SecurityMode,
     TuyaBLEAdvertisementInfo,
     TuyaBLEDeviceCredentials,
     is_valid_sec_key,
@@ -66,13 +68,17 @@ def verified_login_data(credentials: TuyaBLEDeviceCredentials) -> dict[str, str]
 def sec_key_data(
     credentials: TuyaBLEDeviceCredentials, security_v2: bool
 ) -> dict[str, str]:
-    """Return the sec_key to store: only for a device advertising Security V2.
+    """Return the sec_key to store: only for a Security V2 login (#257).
 
-    A malformed key is never stored, because runtime could not load the entry.
+    That is an advertised Security V2 channel, a verified SecKey login, or a
+    classic product whose descriptor forces the SecKey login (#257). A
+    malformed key is never stored, because runtime could not load the entry.
     """
+    descriptor = get_registry().get(credentials.category, credentials.product_id)
+    forced_v2 = descriptor is not None and descriptor.security_mode is SecurityMode.V2
     if (
         credentials.sec_key is not None
-        and security_v2
+        and (security_v2 or forced_v2 or credentials.security_mode is SecurityMode.V2)
         and is_valid_sec_key(credentials.sec_key)
     ):
         return {CONF_SEC_KEY: credentials.sec_key}

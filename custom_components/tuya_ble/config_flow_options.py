@@ -281,6 +281,7 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
                     sec_key is not None
                     and record is not None
                     and not record.security_v2
+                    and not self._forced_v2_login(self.config_entry)
                 ):
                     errors[CONF_SEC_KEY] = "sec_key_not_used"
                 else:
@@ -338,13 +339,15 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         if sec_key is not None:
             data[CONF_SEC_KEY] = sec_key
             legacy_login = self._legacy_login(entry)
+            forced_v2 = self._forced_v2_login(entry)
             mode = entry.data.get(CONF_SECURITY_MODE)
-            if legacy_login or mode is not None:
+            if legacy_login or forced_v2 or mode is not None:
                 data[CONF_SECURITY_MODE] = self._allowed_login(
                     mode or SecurityMode.CLASSIC.value,
                     sec_key,
                     record,
                     legacy_login=legacy_login,
+                    forced_v2=forced_v2,
                 )
         self.hass.config_entries.async_update_entry(entry, data=data)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -358,12 +361,22 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
     @staticmethod
     def _legacy_login(entry: ConfigEntry) -> bool:
         """Return whether the entry's product descriptor forces classic."""
+        return TuyaBLEOptionsFlow._descriptor_mode(entry) is SecurityMode.CLASSIC
+
+    @staticmethod
+    def _forced_v2_login(entry: ConfigEntry) -> bool:
+        """Return whether the product descriptor forces the SecKey login (#257)."""
+        return TuyaBLEOptionsFlow._descriptor_mode(entry) is SecurityMode.V2
+
+    @staticmethod
+    def _descriptor_mode(entry: ConfigEntry) -> SecurityMode | None:
+        """Return the login channel the entry's product descriptor forces."""
         category = entry.data.get(CONF_CATEGORY)
         product_id = entry.data.get(CONF_PRODUCT_ID)
         if not isinstance(category, str) or not isinstance(product_id, str):
-            return False
+            return None
         device = get_registry().get(category, product_id)
-        return device is not None and device.security_mode is SecurityMode.CLASSIC
+        return None if device is None else device.security_mode
 
     @staticmethod
     def _allowed_login(
@@ -372,8 +385,11 @@ class TuyaBLEOptionsFlow(OptionsFlowWithConfigEntry, _QRCodeLoginMixin):
         record: SecurityRecord | None,
         *,
         legacy_login: bool = False,
+        forced_v2: bool = False,
     ) -> str:
         """Keep the saved login unless the advertisement or product rules it out."""
+        if forced_v2:
+            return SecurityMode.V2.value
         if legacy_login:
             return SecurityMode.CLASSIC.value
         if record is None:

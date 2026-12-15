@@ -1544,6 +1544,13 @@ def test_legacy_key_products_force_classic_login(
     assert device.security_mode is SecurityMode.CLASSIC
 
 
+def test_seckey_classic_product_forces_v2_login() -> None:
+    """A classic product needing the SecKey login is marked v2 (#257)."""
+    device = get_registry().get("jtmspro", "ahz7wpy9")
+    assert device is not None
+    assert device.security_mode is SecurityMode.V2
+
+
 def test_szjqr_riecov42_twin_is_not_marked_classic() -> None:
     """Only the kg Fingerbot Plus evidence exists; the szjqr twin stays unmarked."""
     device = get_registry().get("szjqr", "riecov42")
