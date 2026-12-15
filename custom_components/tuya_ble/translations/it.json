@@ -1,0 +1,113 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "probe_1_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 1"
+      },
+      "probe_2_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 2"
+      },
+      "probe_3_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 3"
+      },
+      "probe_4_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 4"
+      },
+      "probe_5_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 5"
+      },
+      "probe_6_countdown_alarm": {
+        "name": "Allarme conto alla rovescia sonda 6"
+      },
+      "probe_1_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 1"
+      },
+      "probe_2_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 2"
+      },
+      "probe_3_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 3"
+      },
+      "probe_4_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 4"
+      },
+      "probe_5_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 5"
+      },
+      "probe_6_target_temperature_alarm": {
+        "name": "Allarme temperatura obiettivo sonda 6"
+      }
+    },
+    "button": {
+      "silence_alarm": {
+        "name": "Silenzia allarme"
+      }
+    },
+    "number": {
+      "probe_1_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 1"
+      },
+      "probe_2_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 2"
+      },
+      "probe_3_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 3"
+      },
+      "probe_4_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 4"
+      },
+      "probe_5_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 5"
+      },
+      "probe_6_target_temperature": {
+        "name": "Temperatura obiettivo della sonda 6"
+      },
+      "probe_1_countdown": {
+        "name": "Conto alla rovescia della sonda 1"
+      },
+      "probe_2_countdown": {
+        "name": "Conto alla rovescia della sonda 2"
+      },
+      "probe_3_countdown": {
+        "name": "Conto alla rovescia della sonda 3"
+      },
+      "probe_4_countdown": {
+        "name": "Conto alla rovescia della sonda 4"
+      },
+      "probe_5_countdown": {
+        "name": "Conto alla rovescia della sonda 5"
+      },
+      "probe_6_countdown": {
+        "name": "Conto alla rovescia della sonda 6"
+      }
+    },
+    "sensor": {
+      "battery_state": {
+        "state": {
+          "normal": "Normale",
+          "idle": "Inattiva",
+          "charging": "In carica",
+          "low_battery": "Batteria scarica"
+        }
+      },
+      "probe_1_temperature": {
+        "name": "Temperatura della sonda 1"
+      },
+      "probe_2_temperature": {
+        "name": "Temperatura della sonda 2"
+      },
+      "probe_3_temperature": {
+        "name": "Temperatura della sonda 3"
+      },
+      "probe_4_temperature": {
+        "name": "Temperatura della sonda 4"
+      },
+      "probe_5_temperature": {
+        "name": "Temperatura della sonda 5"
+      },
+      "probe_6_temperature": {
+        "name": "Temperatura della sonda 6"
+      }
+    }
+  }
+}
