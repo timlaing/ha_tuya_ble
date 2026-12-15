@@ -22,6 +22,7 @@ from custom_components.tuya_ble.const import (
     CONF_LOCAL_KEY,
     CONF_PRODUCT_ID,
     CONF_SEC_KEY,
+    CONF_SECURITY_MODE,
     CONF_USER_CODE,
     CONF_UUID,
     DOMAIN,
@@ -59,10 +60,19 @@ IDENTITY = {
 
 
 def options_flow(
-    hass: HomeAssistant, *, sec_key: str | None = OLD_SEC_KEY
+    hass: HomeAssistant,
+    *,
+    sec_key: str | None = OLD_SEC_KEY,
+    category: str = "cl",
+    product_id: str = "jetlwvfm",
 ) -> tuple[TuyaBLEOptionsFlow, MockConfigEntry]:
     """Build an options flow for an entry holding an old key pair."""
-    data: dict[str, Any] = {**IDENTITY, CONF_LOCAL_KEY: OLD_LOCAL_KEY}
+    data: dict[str, Any] = {
+        **IDENTITY,
+        CONF_LOCAL_KEY: OLD_LOCAL_KEY,
+        CONF_CATEGORY: category,
+        CONF_PRODUCT_ID: product_id,
+    }
     if sec_key is not None:
         data[CONF_SEC_KEY] = sec_key
     entry = MockConfigEntry(
@@ -267,6 +277,26 @@ async def test_security_key_refused_when_the_device_does_not_use_one(
         assert CONF_SEC_KEY not in entry.data
         assert entry.data[CONF_LOCAL_KEY] == OLD_LOCAL_KEY
         reload.assert_not_called()
+
+
+async def test_seckey_classic_product_accepts_the_key_pair(
+    hass: HomeAssistant,
+) -> None:
+    """The SecKey classic product (#257) saves both keys and the v2 login."""
+    flow, entry = options_flow(
+        hass, sec_key=None, category="jtmspro", product_id="ahz7wpy9"
+    )
+    result, reload = await replace_keys(
+        hass,
+        flow,
+        {CONF_LOCAL_KEY: NEW_LOCAL_KEY, CONF_SEC_KEY: NEW_SEC_KEY},
+        BOUND_CLASSIC,
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.data[CONF_LOCAL_KEY] == NEW_LOCAL_KEY
+    assert entry.data[CONF_SEC_KEY] == NEW_SEC_KEY
+    assert entry.data[CONF_SECURITY_MODE] == "v2"
+    reload.assert_called_once()
 
 
 async def test_classic_device_key_replacement_without_security_key(

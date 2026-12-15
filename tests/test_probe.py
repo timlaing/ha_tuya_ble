@@ -1172,12 +1172,43 @@ async def test_classic_detection_forced_v2_keeps_sec_key_and_mode(
     assert credentials.security_mode is None
 
 
+@pytest.mark.parametrize("sec_key", [None, "short"])
+async def test_probe_forced_v2_without_usable_sec_key_never_connects(
+    monkeypatch: pytest.MonkeyPatch, sec_key: str | None
+) -> None:
+    """A forced SecKey login (#257) without a usable key must not fall back."""
+    ble, adv = _input()
+    credentials = make_credentials()
+    credentials.sec_key = sec_key
+    calls: list[Any] = []
+
+    async def fake_async_probe(*_args: Any) -> tuple[ProbeOutcome, ProbeStage]:
+        calls.append(_args)
+        return ProbeOutcome.MATCHED, ProbeStage.DATAPOINTS
+
+    monkeypatch.setattr(probe_module, "_async_probe", fake_async_probe)
+    stages: list[ProbeStage] = []
+    result = await async_probe_authenticated_status(
+        ble,
+        adv,
+        credentials,
+        credentials.uuid,
+        frozenset({1}),
+        stages,
+        forced_security_mode=SecurityMode.V2,
+    )
+    assert result is ProbeOutcome.INCONCLUSIVE
+    assert stages == [ProbeStage.MISSING_SEC_KEY]
+    assert not calls
+
+
 async def test_probe_forced_v2_applies_mode_to_a_copy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A forced SecKey login (#257) is applied to a copy and explains a missing key."""
+    """A forced SecKey login (#257) with a valid key is applied to a copy."""
     ble, adv = _input()
     credentials = make_credentials()
+    credentials.sec_key = "1234567890abcdef"
     seen: list[Any] = []
 
     async def fake_async_probe(
@@ -1205,7 +1236,7 @@ async def test_probe_forced_v2_applies_mode_to_a_copy(
     assert seen[0].security_mode is SecurityMode.V2
     assert seen[0] is not credentials
     assert credentials.security_mode is None
-    assert stages == [ProbeStage.MISSING_SEC_KEY]
+    assert stages == [ProbeStage.DEVICE_INFO]
 
 
 def test_probe_credentials_strip_sec_key_unless_forced_v2() -> None:

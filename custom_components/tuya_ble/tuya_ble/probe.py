@@ -689,14 +689,19 @@ async def async_probe_authenticated_status(
     ``forced_security_mode`` is the descriptor's login channel for classic
     products whose firmware uses the SecKey login on the classic transport.
     """
-    if (
-        forced_security_mode is SecurityMode.V2
-        and credentials.security_mode is not SecurityMode.V2
-    ):
-        # Carry the forced login on a copy; the caller's record stays intact.
-        forced = copy.copy(credentials)
-        forced.security_mode = SecurityMode.V2
-        credentials = forced
+    if forced_security_mode is SecurityMode.V2:
+        if credentials.sec_key is None or not is_valid_sec_key(credentials.sec_key):
+            # Without a usable sec_key the forced login cannot be built:
+            # probing would fall back to the classic login this firmware
+            # rejects, spending a wrong-key attempt on a doomed connection.
+            if stages is not None:
+                stages.append(ProbeStage.MISSING_SEC_KEY)
+            return ProbeOutcome.INCONCLUSIVE
+        if credentials.security_mode is not SecurityMode.V2:
+            # Carry the forced login on a copy; the caller's record is intact.
+            forced = copy.copy(credentials)
+            forced.security_mode = SecurityMode.V2
+            credentials = forced
     outcome, stage = await _async_probe(
         ble_device, advertisement, credentials, pairing_uuid, expected_dp_ids
     )

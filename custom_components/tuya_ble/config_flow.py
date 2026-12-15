@@ -8,7 +8,7 @@ from collections.abc import Coroutine, Iterator, Mapping
 from dataclasses import dataclass, replace
 import logging
 import time
-from typing import Any
+from typing import Any, TypedDict
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
@@ -96,6 +96,12 @@ from .tuya_ble import (
 def _forced_classic_login(category: str | None, product_id: str | None) -> bool:
     """Return whether the product descriptor forces the classic login."""
     return _forced_security_mode(category, product_id) is SecurityMode.CLASSIC
+
+
+class _ForcedModeKwargs(TypedDict, total=False):
+    """Keyword arguments for a probe whose login channel is forced."""
+
+    forced_security_mode: SecurityMode
 
 
 def _forced_security_mode(
@@ -886,13 +892,14 @@ class TuyaBLEConfigFlow(
         expected_dp_ids: frozenset[int],
     ) -> ProbeOutcome:
         """Retry a timeout or silent disconnect once, using a fresh probe."""
-        if (
-            _forced_security_mode(credentials.category, credentials.product_id)
+        # Only the SecKey login (#257) needs the forced-mode argument; the
+        # probe then refuses to connect without a usable sec_key.
+        extra: _ForcedModeKwargs = (
+            {"forced_security_mode": SecurityMode.V2}
+            if _forced_security_mode(credentials.category, credentials.product_id)
             is SecurityMode.V2
-        ):
-            # The SecKey login (#257) travels on the credentials copy; the
-            # caller's record (and a classic login) stay untouched.
-            credentials = replace(credentials, security_mode=SecurityMode.V2)
+            else {}
+        )
         for attempt in range(2):
             self._abort_if_flow_removed()
             try:
@@ -902,6 +909,7 @@ class TuyaBLEConfigFlow(
                     credentials,
                     uuid,
                     expected_dp_ids,
+                    **extra,
                 )
             except TimeoutError, ConnectionError:
                 outcome = ProbeOutcome.RETRYABLE
