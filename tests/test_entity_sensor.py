@@ -768,10 +768,12 @@ def test_sensor_falls_back_to_declared_unit_for_non_int_select(
 def test_descriptors_with_unit_select_wire_the_sensor() -> None:
     """Every descriptor exposing temperature_unit must wire the sensor to it."""
     registry = get_registry()
+    # Always reports degC: the select only changes the device's own display.
+    display_only = {("swtz", "b40agju2")}
 
     for (category, product_id), entities in registry.products.items():
         unit_dp_id = entities.dp_id_for("select", "temperature_unit")
-        if unit_dp_id is None:
+        if unit_dp_id is None or (category, product_id) in display_only:
             continue
         temperature = next(
             (

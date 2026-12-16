@@ -42,6 +42,7 @@ _PROBES = {
         29: "probe_6_temperature",
     },
 }
+_PROBES["b40agju2"] = _PROBES["o3nnpkat"]
 
 # Products that share the unplugged-probe sentinel handler.
 _SENTINEL_PRODUCTS = ("iv13iqhf", "3rzngbyy")
