@@ -1,0 +1,64 @@
+# Smart Lock (ms / boamwzo9). No DP 46/47 lock motor: DP 33 (cloud name
+# "automatic_lock") is the lock state. Hardware-tested through an ESPHome
+# Bluetooth proxy (protocol v3): writing false unlocks and the lock stays
+# unlocked (free passage) until true locks it again; the device reports DP 33
+# back about 1 s after each write. It never relocks by itself. The DP 60/61
+# passwordless key pair was acknowledged on DP 60 but did not move the lock,
+# so it is not mapped.
+category: ms
+product_id: boamwzo9
+device_name: Smart Lock
+model_name: boamwzo9
+entities:
+  lock:
+    - dp_id: 33
+      translation_key: lock
+      handlers:
+        read: lock.state.automatic_lock
+        write: lock.command.automatic_lock
+  switch:
+    - dp_id: 33
+      translation_key: automatic_lock
+      legacy_keys: [door_lock]
+      icon: mdi:lock-clock
+      entity_category: config
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options:
+        - wrong_finger
+        - wrong_password
+        - low_battery
+      enabled_by_default: false
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      enabled_by_default: false
+    - dp_id: 13
+      translation_key: unlock_password
+      icon: mdi:keyboard-outline
+      enabled_by_default: false
+    - dp_id: 14
+      translation_key: unlock_dynamic
+      icon: mdi:form-textbox-password
+      enabled_by_default: false
+    - dp_id: 19
+      translation_key: unlock_ble
+      icon: mdi:bluetooth
+      enabled_by_default: false
+    - dp_id: 55
+      translation_key: unlock_temporary
+      icon: mdi:lock-clock
+      enabled_by_default: false
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      enabled_by_default: false
