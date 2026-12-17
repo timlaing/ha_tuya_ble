@@ -80,7 +80,7 @@ async def _stored_check(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
         for task in deps["background_tasks"]:
             task["target"].close()
     assert credentials is not None
-    return credentials.ble_unlock_check
+    return cast("str | None", credentials.ble_unlock_check)
 
 
 @pytest.fixture(name="registry")
