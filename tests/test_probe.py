@@ -25,6 +25,7 @@ from custom_components.tuya_ble.tuya_ble import (
     ConnectionProfile,
     SecurityMode,
 )
+import custom_components.tuya_ble.tuya_ble.base as base_module
 from custom_components.tuya_ble.tuya_ble.const import TuyaBLECode
 from custom_components.tuya_ble.tuya_ble.exceptions import (
     TuyaBLEDataFormatError,
@@ -44,6 +45,7 @@ from tests.conftest import (
     FakeBLEAddress,
     FakeBleakClient,
     make_credentials,
+    make_device,
 )
 from tests.test_device import _encrypt_uuid
 
@@ -1017,6 +1019,58 @@ async def test_probe_rejects_undecoded_unbound_classic_record() -> None:
         )
     assert result == ProbeOutcome.INCONCLUSIVE
     connect.assert_not_awaited()
+
+
+async def test_runtime_connection_defers_while_probe_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A waiting setup probe (#343) makes runtime connect attempts defer."""
+    device = make_device()
+    monkeypatch.setattr(base_module.probe_connect_gate, "waiters", 1)
+    establish = AsyncMock()
+    monkeypatch.setattr(base_module, "establish_connection", establish)
+    assert await device._try_establish_connection() is None
+    establish.assert_not_awaited()
+
+
+async def test_runtime_connection_queued_ahead_of_probe_defers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queued before the probe arrived, a runtime attempt yields on acquire."""
+    lock = asyncio.Lock()
+    monkeypatch.setattr(base_module, "global_connect_lock", lock)
+    establish = AsyncMock()
+    monkeypatch.setattr(base_module, "establish_connection", establish)
+    device = make_device()
+    async with lock:
+        attempt = asyncio.create_task(device._try_establish_connection())
+        await asyncio.sleep(0.02)
+        monkeypatch.setattr(base_module.probe_connect_gate, "waiters", 1)
+    assert await attempt is None
+    establish.assert_not_awaited()
+
+
+async def test_probe_registers_as_connect_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The probe counts as a connect waiter only while it waits/connects."""
+    ble, adv = _input()
+    device = _ProbeDevice(ble, adv)
+    lock = asyncio.Lock()
+    client = FakeBleakClient()
+    establish = AsyncMock(
+        return_value=cast(Any, client),
+    )
+    monkeypatch.setattr(probe_module, "global_connect_lock", lock)
+    monkeypatch.setattr(probe_module, "establish_connection", establish)
+    async with lock:
+        attempt = asyncio.create_task(device._try_establish_connection())
+        await asyncio.sleep(0.02)
+        assert base_module.probe_connect_gate.waiters == 1
+    result = await attempt
+    assert result is not None
+    assert result.is_connected
+    assert base_module.probe_connect_gate.waiters == 0
 
 
 @pytest.mark.parametrize(

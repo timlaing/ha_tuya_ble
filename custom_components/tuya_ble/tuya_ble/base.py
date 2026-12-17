@@ -1,5 +1,7 @@
 """Tuya BLE device protocol implementation."""
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import asyncio
@@ -56,6 +58,19 @@ _FINGERBOT_TOUCH_DISCONNECT_TIMEOUT = 5.0
 _DISCARDED_CLIENT_CLEANUP_TIMEOUT = 30.0
 
 global_connect_lock = asyncio.Lock()
+
+
+class _ProbeConnectGate:
+    """Counts setup probes waiting for the global connect lock (#343).
+
+    Runtime reconnects defer while a probe waits, so a bounded retry cycle
+    on an unreachable device cannot starve setup verification.
+    """
+
+    waiters: int = 0
+
+
+probe_connect_gate = _ProbeConnectGate()
 
 
 @dataclass
@@ -758,7 +773,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         return self._is_paired
 
     async def _connect_with_retries(self) -> None:
-        """Bound handshake cycles; the connector already retries each connection."""
+        """Bound handshake cycles; each cycle makes one connection attempt."""
         for _ in range(_CONNECT_ATTEMPTS):
             if self._expected_disconnect:
                 return
@@ -793,15 +808,38 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             self._schedule_reconnect()
         raise BleakNotFoundError()
 
+    def _probe_connect_deferred(self) -> bool:
+        """Return whether a setup probe is waiting for the connect lock (#343).
+
+        Runtime attempts defer to the probe: the lock queue is FIFO, so a
+        probe that queued first already goes first, and an attempt that
+        acquires the lock while a probe waits yields it back instead of
+        connecting ahead of setup verification.
+        """
+        if not probe_connect_gate.waiters:
+            return False
+        _LOGGER.debug(
+            "%s: Deferring connection while a setup probe waits for the connect lock",
+            self.address,
+        )
+        return True
+
     async def _try_establish_connection(
         self,
     ) -> BleakClientWithServiceCache | None:
         """Try to establish a BLE connection. Returns client or None."""
         try:
             async with global_connect_lock:
-                if self._expected_disconnect or self._connection_cleanup.blocked():
+                if (
+                    self._probe_connect_deferred()
+                    or self._expected_disconnect
+                    or self._connection_cleanup.blocked()
+                ):
                     return None
                 _LOGGER.debug("%s: Connecting; RSSI: %s", self.address, self.rssi)
+                # One attempt per lock hold: reconnect cycles retry with
+                # backoff outside the lock, and a waiting setup probe must
+                # not sit behind internal connector retries (#343).
                 client = await establish_connection(
                     BleakClientWithServiceCache,
                     self._ble_device,
@@ -809,6 +847,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
                     self._disconnected,
                     use_services_cache=True,
                     ble_device_callback=lambda: self._ble_device,
+                    max_attempts=1,
                 )
         except BleakNotFoundError:
             _LOGGER.debug(
