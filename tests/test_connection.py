@@ -851,6 +851,24 @@ async def test_missing_packet_resets() -> None:
     assert h.device._input_buffer is None
 
 
+async def test_missing_first_packet_logs_info(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fragment 0 lost at message start (#344) is info, not an error."""
+    h = ProtocolHarness()
+    await h.register_notify()
+    with caplog.at_level(logging.INFO):
+        h.notify(pack_varint(2) + b"\x00" * 20)
+    assert h.device._input_buffer is None
+    records = [
+        record
+        for record in caplog.records
+        if "Missing packet (number 0)" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.INFO
+
+
 async def test_locked_log_message() -> None:
     """Debug log fires when operation_lock is already held."""
     h = ProtocolHarness()

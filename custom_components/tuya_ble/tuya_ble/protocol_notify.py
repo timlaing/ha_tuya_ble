@@ -42,7 +42,15 @@ class TuyaBLEProtocolNotifyMixin(TuyaBLEProtocolParseMixin):
             if buffer is None:
                 return
         else:
-            _LOGGER.error(
+            # No reassembly is in progress: fragment 0 was lost before this
+            # message started (typically a device-initiated message racing
+            # notify subscription at connect, #310). That loses one message
+            # and recovers cleanly, so it is not an error; a gap inside an
+            # in-progress message still is.
+            log = (
+                _LOGGER.info if self._input_expected_packet_num == 0 else _LOGGER.error
+            )
+            log(
                 "%s: Missing packet (number %s) in notifications, received %s",
                 self.address,
                 self._input_expected_packet_num,
