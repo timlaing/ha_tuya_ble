@@ -17,7 +17,7 @@ bluetooth-data-tools==1.29.24
 dbus-fast==5.2.0
 habluetooth==7.2.1
 home-assistant-frontend==20261125.6
-homeassistant==2026.12.1
+homeassistant==2026.12.2
 ifaddr==0.2.0
 mypy
 prek>=0.6.1
@@ -26,7 +26,7 @@ pylint
 pytest
 pytest-asyncio
 pytest-cov
-pytest-homeassistant[bluetooth]==2026.12.1
+pytest-homeassistant[bluetooth]==2026.12.2
 pytest-timeout==2.4.0
 ruff==0.17.7
 serialx==1.15.1
