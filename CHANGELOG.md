@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning].
 ### Added
 
 - **Smart Meat Thermometer (`swtz` / `b40agju2`, experimental)**: battery, six probe temperatures with presence gating (DP 16), six target temperatures, six countdowns, battery state, a °C/°F unit select and twelve alarm binary sensors, sharing the BTH08 (`o3nnpkat`) layout, from a diagnostics capture. Probe temperatures stay in °C whatever DP 17 is set to, because it only changes the device's display. Countdown reports outside 0–1440 minutes are shown as unknown. DP 44 (silence alarm) is not reported by this product and is not exposed.
+- **AppLoki N1 Fingerprint Door Handle (`ms` / `2cpoglg6`, #347)**: battery (DP 8), lock alarm (DP 21), beep volume (DP 31) and automatic-lock switch (DP 33) from the cloud schema and BLE reports, with lock/unlock/Open through the passwordless DP 60/61 one-time key pair instead of the `ms` category-default DP 47 command. The lock state stays unknown because DP 61 carries the command, not a bolt report; DP 60/61 values are redacted.
 
 ## [2.15.0] - 2026-12-15
 

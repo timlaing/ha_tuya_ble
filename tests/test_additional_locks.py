@@ -352,6 +352,33 @@ def test_existing_category_default_unchanged() -> None:
     assert product.get("lock")[0].dp_id == 47
 
 
+def test_2cpoglg6_descriptor_matches_issue_347_schema() -> None:
+    """Only the reported/keyed DPs are mapped; the DP 47 default is gone."""
+    device = _device("ms", "2cpoglg6")
+    assert get_mapped_dp_ids("ms", "2cpoglg6") == {8, 21, 31, 33, 60, 61}
+    sensor_mappings = sensor.get_mapping_by_device(device)
+    assert {mapping.dp_id for mapping in sensor_mappings} == {8, 21}
+    alarm = next(mapping for mapping in sensor_mappings if mapping.dp_id == 21)
+    assert alarm.description.options == [
+        "wrong_finger",
+        "wrong_password",
+        "low_battery",
+    ]
+    (volume,) = select.get_mapping_by_device(device)
+    assert volume.dp_id == 31
+    assert volume.description.options == ["mute", "low", "normal", "high"]
+    assert {mapping.dp_id for mapping in switch.get_mapping_by_device(device)} == {33}
+    assert not binary_sensor.get_mapping_by_device(device)
+    (mapping,) = lock.get_mapping_by_device(device)
+    assert mapping.dp_id == 61
+    assert mapping.dp_type == TuyaBLEDataPointType.DT_RAW
+    assert mapping.extra == {"set_key_dp_id": 60, "unlock_key_dp_id": 61}
+    assert mapping.getter is not None
+    assert mapping.setter is not None
+    assert mapping.opener is not None
+    assert get_device_product_info(device).sensitive_dp_ids == {60, 61}
+
+
 def test_gumrixyt_descriptor_matches_issue_220_schema() -> None:
     """Only the reported/keyed DPs are mapped; DP 40 and 47 are gone."""
     device = _device("ms", "gumrixyt")
@@ -438,11 +465,12 @@ async def test_unmapped_unlock_check_reports_remain_private(
     assert command.hex() not in repr(payload)
 
 
+@pytest.mark.parametrize("product_id", ["gumrixyt", "2cpoglg6"])
 async def test_gumrixyt_key_dps_remain_private(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, product_id: str
 ) -> None:
     """The passwordless key pair is redacted in logs and diagnostics."""
-    device = _device("ms", "gumrixyt")
+    device = _device("ms", product_id)
     product = get_device_product_info(device)
     assert product.sensitive_dp_ids == {60, 61}
     device.datapoints.sensitive_ids = product.sensitive_dp_ids
@@ -462,7 +490,7 @@ async def test_gumrixyt_key_dps_remain_private(
         domain=DOMAIN,
         data={
             CONF_CATEGORY: "ms",
-            CONF_PRODUCT_ID: "gumrixyt",
+            CONF_PRODUCT_ID: product_id,
             CONF_UUID: "synthetic-device",
         },
     )
