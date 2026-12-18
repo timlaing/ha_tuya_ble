@@ -1,4 +1,4 @@
-"""BTH08 probe presence handlers."""
+"""BTH08-layout probe presence and countdown handlers."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 # Countdown DP ids report through the matching probe temperature DP.
 _TEMPERATURE_DP_BY_COUNTDOWN_DP = {24: 2, 25: 3, 26: 4, 27: 5, 40: 28, 41: 29}
 _PROBE_BIT_BY_TEMPERATURE_DP = {2: 0, 3: 1, 4: 2, 5: 3, 28: 4, 29: 5}
+# Longest countdown the cloud schema allows, in minutes.
+_COUNTDOWN_MAX = 1440
 
 
 def is_probe_available(
@@ -40,3 +42,23 @@ def is_probe_available(
     if not isinstance(value, (bytes, bytearray)) or len(value) != 1:
         return False
     return bool(value[0] & (1 << _PROBE_BIT_BY_TEMPERATURE_DP[temperature_dp]))
+
+
+def countdown_minutes(entity: TuyaBLENumber, product: TuyaBLEProductInfo) -> int | None:
+    """Read a countdown, treating values outside the schema range as unknown.
+
+    Slots report arbitrary values such as 65369 although the schema allows
+    0-1440 minutes. A value the device has not reported itself is unknown too.
+    """
+    del product  # The handler signature carries the product for every platform.
+    datapoint = entity.device.datapoints[entity.dp_id]
+    if datapoint is None or not datapoint.report_revision:
+        return None
+    if datapoint.dp_type != TuyaBLEDataPointType.DT_VALUE:
+        return None
+    value = datapoint.value
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if not 0 <= value <= _COUNTDOWN_MAX:
+        return None
+    return value

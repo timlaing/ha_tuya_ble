@@ -1,0 +1,318 @@
+# cspell:ignore agju
+# Six-probe Smart Meat Thermometer, from a diagnostics capture (cloud schema
+# plus live datapoints). Same layout as the BTH08 (swtz_o3nnpkat.yaml):
+#   1          battery_percentage       VALUE  %     0-100
+#   2-5,28,29  temp_current[_2..6]      VALUE  0.1 degC
+#   10-13,36,37 cook_temperature[_2..6] VALUE  0.1 degC, -30-300
+#   14         battery_state            ENUM   idle, charging, low_battery
+#   17         temp_unit_convert        ENUM   c, f
+#   24-27,40,41 countdown[_2..6]        VALUE  min   0-1440
+# Probe temperatures are always degC: DP17 only changes the unit on the
+# device's own display, unlike the BTH08, so the probe sensors do not
+# follow it.
+# Reported live but absent from the cloud schema, with the BTH08 types:
+#   16 probe presence (RAW, one byte), 22/23 alarm bitmaps. The capture had one
+#   probe inserted: DP16 was 01 and DP2 was the only probe temperature. Alarm
+#   bits follow the BTH08 layout; both bitmaps were 00 in the capture.
+# Countdowns reported values far above 1440 (for example 65369), so values
+# outside the schema range are shown as unknown. The BTH08 silence command
+# (DP44) was neither reported nor in the schema and is not exposed.
+category: swtz
+product_id: b40agju2
+device_name: Smart Meat Thermometer
+model_name: b40agju2
+entities:
+  sensor:
+    - dp_id: 1
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 2
+      translation_key: probe_1_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 3
+      translation_key: probe_2_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 4
+      translation_key: probe_3_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 5
+      translation_key: probe_4_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 28
+      translation_key: probe_5_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 29
+      translation_key: probe_6_temperature
+      device_class: temperature
+      unit: °C
+      state_class: measurement
+      coefficient: 10.0
+      handlers:
+        when: bth08.is_probe_available
+    - dp_id: 14
+      translation_key: battery_state
+      device_class: enum
+      entity_category: diagnostic
+      options:
+        - idle
+        - charging
+        - low_battery
+  number:
+    - dp_id: 10
+      translation_key: probe_1_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 11
+      translation_key: probe_2_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 12
+      translation_key: probe_3_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 13
+      translation_key: probe_4_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 36
+      translation_key: probe_5_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 37
+      translation_key: probe_6_target_temperature
+      device_class: temperature
+      unit: °C
+      icon: mdi:thermometer-check
+      min_value: -30
+      max_value: 300
+      step: 1
+      coefficient: 10.0
+      default_to_minimum: false
+    - dp_id: 24
+      translation_key: probe_1_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+    - dp_id: 25
+      translation_key: probe_2_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+    - dp_id: 26
+      translation_key: probe_3_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+    - dp_id: 27
+      translation_key: probe_4_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+    - dp_id: 40
+      translation_key: probe_5_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+    - dp_id: 41
+      translation_key: probe_6_countdown
+      device_class: duration
+      unit: min
+      icon: mdi:timer
+      min_value: 0
+      max_value: 1440
+      step: 1
+      default_to_minimum: false
+      publish_on_change: true
+      handlers:
+        when: bth08.is_probe_available
+        read: bth08.countdown_minutes
+  select:
+    - dp_id: 17
+      translation_key: temperature_unit
+      enabled_by_default: false
+      options:
+        - °C
+        - °F
+  binary_sensor:
+    - dp_id: 22
+      translation_key: probe_1_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 0
+      require_current_report: true
+    - dp_id: 22
+      translation_key: probe_2_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 1
+      require_current_report: true
+    - dp_id: 22
+      translation_key: probe_3_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 2
+      require_current_report: true
+    - dp_id: 22
+      translation_key: probe_4_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 3
+      require_current_report: true
+    - dp_id: 22
+      translation_key: probe_5_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 4
+      require_current_report: true
+    - dp_id: 22
+      translation_key: probe_6_countdown_alarm
+      device_class: problem
+      icon: mdi:timer-alert
+      dp_type: 5
+      bit: 5
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_1_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 0
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_2_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 1
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_3_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 2
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_4_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 3
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_5_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 4
+      require_current_report: true
+    - dp_id: 23
+      translation_key: probe_6_target_temperature_alarm
+      device_class: problem
+      icon: mdi:thermometer-alert
+      dp_type: 5
+      bit: 5
+      require_current_report: true
