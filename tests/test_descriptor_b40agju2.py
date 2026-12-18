@@ -145,3 +145,7 @@ async def test_countdown_unknown_until_valid_device_report(
     assert countdown.native_value is None
     add_dp(device, 24, TuyaBLEDataPointType.DT_RAW, b"\x1e")
     assert countdown.native_value is None
+    add_dp(device, 24, VALUE, True)
+    assert countdown.native_value is None
+    add_dp(device, 24, VALUE, "30")
+    assert countdown.native_value is None

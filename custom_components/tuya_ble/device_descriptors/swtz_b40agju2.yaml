@@ -8,8 +8,8 @@
 #   17         temp_unit_convert        ENUM   c, f
 #   24-27,40,41 countdown[_2..6]        VALUE  min   0-1440
 # Probe temperatures are always degC: DP17 only changes the unit on the
-# device's own display (confirmed by the reporter), unlike the BTH08, so the
-# probe sensors do not follow it.
+# device's own display, unlike the BTH08, so the probe sensors do not
+# follow it.
 # Reported live but absent from the cloud schema, with the BTH08 types:
 #   16 probe presence (RAW, one byte), 22/23 alarm bitmaps. The capture had one
 #   probe inserted: DP16 was 01 and DP2 was the only probe temperature. Alarm

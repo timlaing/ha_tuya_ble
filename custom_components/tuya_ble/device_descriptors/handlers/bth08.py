@@ -52,12 +52,13 @@ def countdown_minutes(entity: TuyaBLENumber, product: TuyaBLEProductInfo) -> int
     """
     del product  # The handler signature carries the product for every platform.
     datapoint = entity.device.datapoints[entity.dp_id]
-    if (
-        datapoint is None
-        or not datapoint.report_revision
-        or datapoint.dp_type != TuyaBLEDataPointType.DT_VALUE
-        or not isinstance(datapoint.value, int)
-        or not 0 <= datapoint.value <= _COUNTDOWN_MAX
-    ):
+    if datapoint is None or not datapoint.report_revision:
         return None
-    return datapoint.value
+    if datapoint.dp_type != TuyaBLEDataPointType.DT_VALUE:
+        return None
+    value = datapoint.value
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if not 0 <= value <= _COUNTDOWN_MAX:
+        return None
+    return value
