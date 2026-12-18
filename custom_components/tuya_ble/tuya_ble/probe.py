@@ -30,7 +30,7 @@ from .advertisement import (
     decode_fd50_identity_record,
     decode_tuya_ble_advertisement,
 )
-from .base import TuyaBLEDevice, global_connect_lock
+from .base import TuyaBLEDevice, global_connect_lock, probe_connect_gate
 from .connection_cleanup import set_probe_cleanup_waiter
 from .const import (
     SUPPORTED_PROTOCOL_VERSIONS,
@@ -554,18 +554,27 @@ class _ProbeDevice(TuyaBLEDevice):
         return ProbeOutcome.INCONCLUSIVE
 
     async def _try_establish_connection(self) -> BleakClientWithServiceCache | None:
-        """Connect without the regular retry logger exposing exception details."""
-        async with global_connect_lock:
-            client = await establish_connection(
-                _ProbeClient,
-                self._ble_device,
-                self.address,
-                self._disconnected,
-                use_services_cache=True,
-                ble_device_callback=lambda: self._ble_device,
-                max_attempts=1,
-                capture_client=self._capture_client,
-            )
+        """Connect without the regular retry logger exposing exception details.
+
+        While waiting for the global connect lock, count as a probe waiter
+        so runtime reconnects defer to this probe instead of queueing ahead
+        of it (#343).
+        """
+        probe_connect_gate.probe_waiting()
+        try:
+            async with global_connect_lock:
+                client = await establish_connection(
+                    _ProbeClient,
+                    self._ble_device,
+                    self.address,
+                    self._disconnected,
+                    use_services_cache=True,
+                    ble_device_callback=lambda: self._ble_device,
+                    max_attempts=1,
+                    capture_client=self._capture_client,
+                )
+        finally:
+            probe_connect_gate.probe_done()
         return client if client and client.is_connected else None
 
     async def _send_packet_while_connected(

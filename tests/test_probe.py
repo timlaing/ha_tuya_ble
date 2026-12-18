@@ -13,6 +13,7 @@ from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from bleak_retry_connector import (
     BleakAbortedError,
+    BleakClientWithServiceCache,
     BleakConnectionError,
     BleakNotFoundError,
     BleakOutOfConnectionSlotsError,
@@ -25,6 +26,7 @@ from custom_components.tuya_ble.tuya_ble import (
     ConnectionProfile,
     SecurityMode,
 )
+import custom_components.tuya_ble.tuya_ble.base as base_module
 from custom_components.tuya_ble.tuya_ble.const import TuyaBLECode
 from custom_components.tuya_ble.tuya_ble.exceptions import (
     TuyaBLEDataFormatError,
@@ -44,6 +46,7 @@ from tests.conftest import (
     FakeBLEAddress,
     FakeBleakClient,
     make_credentials,
+    make_device,
 )
 from tests.test_device import _encrypt_uuid
 
@@ -1017,6 +1020,98 @@ async def test_probe_rejects_undecoded_unbound_classic_record() -> None:
         )
     assert result == ProbeOutcome.INCONCLUSIVE
     connect.assert_not_awaited()
+
+
+async def test_runtime_connection_waits_for_the_probe_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A waiting setup probe (#343) makes runtime attempts wait, not fail."""
+    device = make_device()
+    client = FakeBleakClient()
+    establish = AsyncMock(return_value=cast(Any, client))
+    monkeypatch.setattr(base_module, "establish_connection", establish)
+    gate = base_module.probe_connect_gate
+    idle = asyncio.Event()
+    monkeypatch.setattr(gate, "idle", idle)
+    monkeypatch.setattr(gate, "waiters", 1)
+    attempt = asyncio.create_task(device._try_establish_connection())
+    await asyncio.sleep(0.02)
+    establish.assert_not_awaited()
+    monkeypatch.setattr(gate, "waiters", 0)
+    idle.set()
+    result = await attempt
+    assert result is not None
+    assert result.is_connected
+    establish.assert_awaited_once()
+    await_args = establish.await_args
+    assert await_args is not None
+    assert await_args.kwargs["max_attempts"] == 1
+    assert await_args.args[0] is base_module._OneShotConnectClient
+
+
+async def test_runtime_connection_queued_ahead_of_probe_waits_its_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queued before the probe arrived, a runtime attempt yields then connects."""
+    lock = asyncio.Lock()
+    monkeypatch.setattr(base_module, "global_connect_lock", lock)
+    client = FakeBleakClient()
+    establish = AsyncMock(return_value=cast(Any, client))
+    monkeypatch.setattr(base_module, "establish_connection", establish)
+    device = make_device()
+    async with lock:
+        attempt = asyncio.create_task(device._try_establish_connection())
+        await asyncio.sleep(0.02)
+        gate = base_module.probe_connect_gate
+        idle = asyncio.Event()
+        monkeypatch.setattr(gate, "idle", idle)
+        monkeypatch.setattr(gate, "waiters", 1)
+    await asyncio.sleep(0.02)
+    establish.assert_not_awaited()
+    monkeypatch.setattr(gate, "waiters", 0)
+    idle.set()
+    result = await attempt
+    assert result is not None
+    assert result.is_connected
+    establish.assert_awaited_once()
+
+
+async def test_runtime_client_refuses_a_second_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one-shot runtime client (#343) stops connector transient retries."""
+    client = object.__new__(base_module._OneShotConnectClient)
+    client._connect_attempted = False
+    real_connect = AsyncMock()
+    monkeypatch.setattr(BleakClientWithServiceCache, "connect", real_connect)
+    await client.connect()
+    real_connect.assert_awaited_once()
+    with pytest.raises(BleakConnectionError):
+        await client.connect()
+    real_connect.assert_awaited_once()
+
+
+async def test_probe_registers_as_connect_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The probe counts as a connect waiter only while it waits/connects."""
+    ble, adv = _input()
+    device = _ProbeDevice(ble, adv)
+    lock = asyncio.Lock()
+    client = FakeBleakClient()
+    establish = AsyncMock(
+        return_value=cast(Any, client),
+    )
+    monkeypatch.setattr(probe_module, "global_connect_lock", lock)
+    monkeypatch.setattr(probe_module, "establish_connection", establish)
+    async with lock:
+        attempt = asyncio.create_task(device._try_establish_connection())
+        await asyncio.sleep(0.02)
+        assert base_module.probe_connect_gate.waiters == 1
+    result = await attempt
+    assert result is not None
+    assert result.is_connected
+    assert base_module.probe_connect_gate.waiters == 0
 
 
 @pytest.mark.parametrize(

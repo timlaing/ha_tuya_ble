@@ -1,5 +1,7 @@
 """Tuya BLE device protocol implementation."""
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +18,7 @@ from bleak.backends.scanner import AdvertisementData
 from bleak_retry_connector import (
     BLEAK_BACKOFF_TIME,
     BleakClientWithServiceCache,
+    BleakConnectionError,
     BleakNotFoundError,
     establish_connection,
 )
@@ -56,6 +59,53 @@ _FINGERBOT_TOUCH_DISCONNECT_TIMEOUT = 5.0
 _DISCARDED_CLIENT_CLEANUP_TIMEOUT = 30.0
 
 global_connect_lock = asyncio.Lock()
+
+
+class _ProbeConnectGate:
+    """Counts setup probes waiting for the global connect lock (#343).
+
+    Runtime reconnects defer while a probe waits, so a bounded retry cycle
+    on an unreachable device cannot starve setup verification.
+    """
+
+    def __init__(self) -> None:
+        self.waiters = 0
+        self.idle = asyncio.Event()
+        self.idle.set()
+
+    def probe_waiting(self) -> None:
+        """Record a setup probe waiting for the connect lock."""
+        self.waiters += 1
+        self.idle.clear()
+
+    def probe_done(self) -> None:
+        """Record a setup probe that no longer needs the connect lock."""
+        self.waiters -= 1
+        if not self.waiters:
+            self.idle.set()
+
+
+probe_connect_gate = _ProbeConnectGate()
+
+
+class _OneShotConnectClient(BleakClientWithServiceCache):
+    """Refuse a second connect() so one lock hold is one attempt (#343).
+
+    bleak_retry_connector retries transient errors on its own budget even
+    with ``max_attempts=1``; raising on any repeat call makes the connector
+    stop after the first real attempt instead of retrying under the lock.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._connect_attempted = False
+
+    async def connect(self, **kwargs: Any) -> None:
+        """Connect once; a repeat call ends the connector's retry loop."""
+        if self._connect_attempted:
+            raise BleakConnectionError("Single connection attempt already consumed")
+        self._connect_attempted = True
+        await super().connect(**kwargs)
 
 
 @dataclass
@@ -758,7 +808,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         return self._is_paired
 
     async def _connect_with_retries(self) -> None:
-        """Bound handshake cycles; the connector already retries each connection."""
+        """Bound handshake cycles; each cycle makes one connection attempt."""
         for _ in range(_CONNECT_ATTEMPTS):
             if self._expected_disconnect:
                 return
@@ -793,37 +843,78 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             self._schedule_reconnect()
         raise BleakNotFoundError()
 
+    def _probe_connect_deferred(self) -> bool:
+        """Return whether a setup probe is waiting for the connect lock (#343).
+
+        Runtime attempts defer to the probe: the lock queue is FIFO, so a
+        probe that queued first already goes first, and an attempt that
+        acquires the lock while a probe waits yields it back instead of
+        connecting ahead of setup verification.
+        """
+        if not probe_connect_gate.waiters:
+            return False
+        _LOGGER.debug(
+            "%s: Deferring connection while a setup probe waits for the connect lock",
+            self.address,
+        )
+        return True
+
+    async def _wait_for_probe_connect_turn(self) -> None:
+        """Wait without the lock while a setup probe is queued (#343).
+
+        Waiting here (instead of failing the attempt) keeps a deferral from
+        consuming a connection cycle or failing the caller's command.
+        """
+        if not probe_connect_gate.waiters:
+            return
+        _LOGGER.debug(
+            "%s: Waiting for a setup probe to use the connect lock",
+            self.address,
+        )
+        await probe_connect_gate.idle.wait()
+
     async def _try_establish_connection(
         self,
     ) -> BleakClientWithServiceCache | None:
         """Try to establish a BLE connection. Returns client or None."""
-        try:
-            async with global_connect_lock:
-                if self._expected_disconnect or self._connection_cleanup.blocked():
-                    return None
-                _LOGGER.debug("%s: Connecting; RSSI: %s", self.address, self.rssi)
-                client = await establish_connection(
-                    BleakClientWithServiceCache,
-                    self._ble_device,
+        while True:
+            await self._wait_for_probe_connect_turn()
+            try:
+                async with global_connect_lock:
+                    if self._probe_connect_deferred():
+                        continue
+                    if self._expected_disconnect or self._connection_cleanup.blocked():
+                        return None
+                    _LOGGER.debug("%s: Connecting; RSSI: %s", self.address, self.rssi)
+                    # One attempt per lock hold: reconnect cycles retry with
+                    # backoff outside the lock, and a waiting setup probe must
+                    # not sit behind internal connector retries (#343). The
+                    # one-shot client also caps the connector's separate
+                    # transient-error budget at a single real connect().
+                    client = await establish_connection(
+                        _OneShotConnectClient,
+                        self._ble_device,
+                        self.address,
+                        self._disconnected,
+                        use_services_cache=True,
+                        ble_device_callback=lambda: self._ble_device,
+                        max_attempts=1,
+                    )
+            except BleakNotFoundError:
+                _LOGGER.debug(
+                    "%s: device not found, not in range, or poor RSSI: %s",
                     self.address,
-                    self._disconnected,
-                    use_services_cache=True,
-                    ble_device_callback=lambda: self._ble_device,
+                    self.rssi,
+                    exc_info=True,
                 )
-        except BleakNotFoundError:
-            _LOGGER.debug(
-                "%s: device not found, not in range, or poor RSSI: %s",
-                self.address,
-                self.rssi,
-                exc_info=True,
-            )
-            return None
-        except BLEAK_EXCEPTIONS:
-            _LOGGER.debug("%s: communication failed", self.address, exc_info=True)
-            return None
-        except BLE_CONNECTION_EXCEPTIONS:
-            _LOGGER.debug("%s: unexpected error", self.address, exc_info=True)
-            return None
+                return None
+            except BLEAK_EXCEPTIONS:
+                _LOGGER.debug("%s: communication failed", self.address, exc_info=True)
+                return None
+            except BLE_CONNECTION_EXCEPTIONS:
+                _LOGGER.debug("%s: unexpected error", self.address, exc_info=True)
+                return None
+            break
 
         if client and client.is_connected:
             _LOGGER.debug("%s: Connected; RSSI: %s", self.address, self.rssi)
