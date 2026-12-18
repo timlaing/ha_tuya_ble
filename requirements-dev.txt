@@ -15,7 +15,7 @@ bluetooth-adapters==2.4.0
 bluetooth-auto-recovery==1.6.4
 bluetooth-data-tools==1.29.24
 dbus-fast==5.2.0
-habluetooth==7.2.1
+habluetooth==9.0.0
 home-assistant-frontend==20261125.6
 homeassistant==2026.12.2
 ifaddr==0.2.0
