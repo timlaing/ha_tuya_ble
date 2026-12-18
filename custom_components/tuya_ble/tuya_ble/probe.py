@@ -560,7 +560,7 @@ class _ProbeDevice(TuyaBLEDevice):
         so runtime reconnects defer to this probe instead of queueing ahead
         of it (#343).
         """
-        probe_connect_gate.waiters += 1
+        probe_connect_gate.probe_waiting()
         try:
             async with global_connect_lock:
                 client = await establish_connection(
@@ -574,7 +574,7 @@ class _ProbeDevice(TuyaBLEDevice):
                     capture_client=self._capture_client,
                 )
         finally:
-            probe_connect_gate.waiters -= 1
+            probe_connect_gate.probe_done()
         return client if client and client.is_connected else None
 
     async def _send_packet_while_connected(

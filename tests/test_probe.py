@@ -1030,11 +1030,15 @@ async def test_runtime_connection_waits_for_the_probe_turn(
     client = FakeBleakClient()
     establish = AsyncMock(return_value=cast(Any, client))
     monkeypatch.setattr(base_module, "establish_connection", establish)
-    monkeypatch.setattr(base_module.probe_connect_gate, "waiters", 1)
+    gate = base_module.probe_connect_gate
+    idle = asyncio.Event()
+    monkeypatch.setattr(gate, "idle", idle)
+    monkeypatch.setattr(gate, "waiters", 1)
     attempt = asyncio.create_task(device._try_establish_connection())
     await asyncio.sleep(0.02)
     establish.assert_not_awaited()
-    base_module.probe_connect_gate.waiters = 0
+    monkeypatch.setattr(gate, "waiters", 0)
+    idle.set()
     result = await attempt
     assert result is not None
     assert result.is_connected
@@ -1058,10 +1062,14 @@ async def test_runtime_connection_queued_ahead_of_probe_waits_its_turn(
     async with lock:
         attempt = asyncio.create_task(device._try_establish_connection())
         await asyncio.sleep(0.02)
-        monkeypatch.setattr(base_module.probe_connect_gate, "waiters", 1)
+        gate = base_module.probe_connect_gate
+        idle = asyncio.Event()
+        monkeypatch.setattr(gate, "idle", idle)
+        monkeypatch.setattr(gate, "waiters", 1)
     await asyncio.sleep(0.02)
     establish.assert_not_awaited()
-    base_module.probe_connect_gate.waiters = 0
+    monkeypatch.setattr(gate, "waiters", 0)
+    idle.set()
     result = await attempt
     assert result is not None
     assert result.is_connected

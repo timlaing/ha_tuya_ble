@@ -51,7 +51,6 @@ from .security import derive_login_keys
 
 _LOGGER = logging.getLogger(__name__)
 _CONNECT_ATTEMPTS = 3
-_PROBE_CONNECT_POLL_INTERVAL = 0.05
 _RECONNECT_INITIAL_DELAY = 5.0
 _RECONNECT_MAX_DELAY = 60.0
 _FINGERBOT_TOUCH_DISCONNECT_TIMEOUT = 5.0
@@ -69,7 +68,21 @@ class _ProbeConnectGate:
     on an unreachable device cannot starve setup verification.
     """
 
-    waiters: int = 0
+    def __init__(self) -> None:
+        self.waiters = 0
+        self.idle = asyncio.Event()
+        self.idle.set()
+
+    def probe_waiting(self) -> None:
+        """Record a setup probe waiting for the connect lock."""
+        self.waiters += 1
+        self.idle.clear()
+
+    def probe_done(self) -> None:
+        """Record a setup probe that no longer needs the connect lock."""
+        self.waiters -= 1
+        if not self.waiters:
+            self.idle.set()
 
 
 probe_connect_gate = _ProbeConnectGate()
@@ -858,8 +871,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             "%s: Waiting for a setup probe to use the connect lock",
             self.address,
         )
-        while probe_connect_gate.waiters and not self._expected_disconnect:
-            await asyncio.sleep(_PROBE_CONNECT_POLL_INTERVAL)
+        await probe_connect_gate.idle.wait()
 
     async def _try_establish_connection(
         self,
