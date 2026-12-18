@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-18
+
 ### Added
 
 - **Smart Meat Thermometer (`swtz` / `b40agju2`, experimental)**: battery, six probe temperatures with presence gating (DP 16), six target temperatures, six countdowns, battery state, a °C/°F unit select and twelve alarm binary sensors, sharing the BTH08 (`o3nnpkat`) layout, from a diagnostics capture. Probe temperatures stay in °C whatever DP 17 is set to, because it only changes the device's display. Countdown reports outside 0–1440 minutes are shown as unknown. DP 44 (silence alarm) is not reported by this product and is not exposed.
