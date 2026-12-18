@@ -1,10 +1,7 @@
 # Smart Lock (ms / boamwzo9). No DP 46/47 lock motor: DP 33 (cloud name
-# "automatic_lock") is the lock state. Hardware-tested through an ESPHome
-# Bluetooth proxy (protocol v3): writing false unlocks and the lock stays
-# unlocked (free passage) until true locks it again; the device reports DP 33
-# back about 1 s after each write. It never relocks by itself. The DP 60/61
-# passwordless key pair was acknowledged on DP 60 but did not move the lock,
-# so it is not mapped.
+# "automatic_lock") is the lock state. Writing false unlocks and the lock
+# stays unlocked (free passage) until true locks it again; it does not
+# relock by itself. The DP 60/61 passwordless key pair is not mapped.
 category: ms
 product_id: boamwzo9
 device_name: Smart Lock
