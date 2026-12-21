@@ -1,34 +1,20 @@
+dbus-fast==5.2.0
 # Single hand-maintained dev/test dependency list. pyproject.toml links to
 # this file dynamically as the `dev` extra, and prek's isolated Python hooks
 # resolve their environments from it (via uv) — there is no second copy.
-# Bump the Home Assistant pins together: `homeassistant`,
-# `pytest-homeassistant[bluetooth]`, and the Home Assistant component
-# requirements the tests import (bluetooth/usb/network/frontend), whose
-# exact versions come from that Home Assistant version's component manifests.
+# pytest-homeassistant[bluetooth] supplies the Home Assistant version and all
+# bluetooth component pins; keep its version in step with the HA version.
 # Keep the `ruff` and `yamllint` pins in step with the `rev`s of the
 # astral-sh/ruff-pre-commit and adrienverge/yamllint hook repos in
 # .pre-commit-config.yaml.
-aiousbwatcher==1.1.2
-bleak==3.1.0
-bleak-retry-connector==4.7.1
-bluetooth-adapters==2.4.0
-bluetooth-auto-recovery==1.6.4
-bluetooth-data-tools==1.29.24
-dbus-fast==5.2.0
-habluetooth==7.2.1
 home-assistant-frontend==20261125.6
-homeassistant==2026.12.2
-ifaddr==0.2.0
 mypy
 prek>=0.6.1
 pycryptodome
 pylint
-pytest
-pytest-asyncio
 pytest-cov
 pytest-homeassistant[bluetooth]==2026.12.2
 pytest-timeout==2.4.0
 ruff==0.17.7
-serialx==1.15.1
 tuya-device-handlers
 yamllint==1.38.0
