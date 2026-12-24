@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning].
 
 ### Added
 
-- **Smart Key Box FP (`jtmspro` / `1lwmryrn`)**: battery (DP 8), last fingerprint ID (DP 12), lock alarm (DP 21) and a DP 71 unlock button following the EL605A pattern. DP 71 is marked sensitive.
 
 ### Fixed
 

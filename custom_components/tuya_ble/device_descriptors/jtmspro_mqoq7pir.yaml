@@ -1,0 +1,107 @@
+# GHome Smart K10 Pro fingerprint knob lock. Cloud schema matches the
+#   KLLOQUE knob (jtmspro/pkhl2zbs, #306); the lock path follows the
+#   CTL20H (jtmspro/y2yaegze): DP47 reads as the bolt state (on = released,
+#   off = locked), DP46 manual_lock locks, DP71 carries the stored-check
+#   unlock. No open/unlatch action (knob lock): open_dp_id is omitted.
+# Normal mode auto-relocks after 5 s; the thumb-turn mode that sets this
+#   is not exposed over BLE.
+# DP8 residual_electricity VALUE 0..100, %, status only.
+# DP11 anti_lock_outside BOOL, status only.
+# DP12/13/16/19/62 unlock_* VALUE 0..999, user-id diagnostics.
+# DP18 open_inside BOOL is left unmapped (polarity unconfirmed).
+# DP20 lock_record, DP69 record, DP70 check_code_set, DP71 ble_unlock_check
+#   and DP73 remote_pd_setkey_check RAW payloads carry records, codes or
+#   key/check data: marked sensitive for redaction.
+# Function-only DPs 1/2/3/54/61 are omitted.
+category: jtmspro
+product_id: mqoq7pir
+device_name: K10 Pro
+model_name: K10 Pro
+manufacturer: GHome Smart
+sensitive_dp_ids: [20, 69, 70, 71, 73]
+entities:
+  lock:
+    - dp_id: 47
+      translation_key: lock
+      dp_type: 1
+      manual_lock_dp_id: 46
+      unlock_dp_id: 71
+      handlers:
+        read: lock.state.reported_bolt
+        write: lock.command.manual_lock_or_stored_check_unlock
+  binary_sensor:
+    - dp_id: 11
+      translation_key: anti_lock_outside
+      name: Anti-lock outside
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 22
+      translation_key: hijack
+      device_class: tamper
+      entity_category: diagnostic
+      dp_type: 1
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      suggested_display_precision: 0
+      entity_category: diagnostic
+    - dp_id: 13
+      translation_key: unlock_password
+      icon: mdi:numeric-0-box-multiple-outline
+      suggested_display_precision: 0
+      entity_category: diagnostic
+    - dp_id: 16
+      translation_key: unlock_key
+      name: Unlock key
+      icon: mdi:key-outline
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 19
+      translation_key: unlock_ble
+      icon: mdi:bluetooth
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options: [wrong_finger, wrong_password, low_battery, power_off]
+      entity_category: diagnostic
+    - dp_id: 40
+      translation_key: lock_door_status
+      name: Door status
+      device_class: enum
+      options: [unknown, open, closed]
+      entity_category: diagnostic
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+  select:
+    - dp_id: 31
+      translation_key: beep_volume
+      icon: mdi:volume-high
+      options: [mute, normal]
+      entity_category: config
+      dp_type: 4
+  switch:
+    - dp_id: 32
+      translation_key: reverse_lock
+      name: Reverse lock
+      entity_category: config
+      dp_type: 1
