@@ -1,0 +1,67 @@
+# IKOED Finger Print Door Lock, model PLD_P140-YSW. Cloud DP metadata only:
+# the BLE schema, enum order and actuation still need local verification, so no
+# lock or unlock entity is exposed. DP 47 is status-only; RAW DPs 1/2/3/54/61/
+# 70/71/73 carry fingerprint-management, check-code or key/check payloads and
+# are marked sensitive for redaction, left unmapped.
+# DP 9 battery_state ENUM [high, medium, low, poweroff], status only.
+# DP 12/62/63 unlock_* VALUE 0..999, user-id diagnostics.
+# DP 21 alarm_lock ENUM [wrong_finger, low_battery], status only.
+# DP 32 reverse_lock, DP 33 automatic_lock, DP 44 rtc_lock BOOL, rw.
+category: jtmspro
+product_id: srdah8wr
+device_name: IKOED Finger Print Door Lock
+model_name: PLD_P140-YSW
+manufacturer: IKOED
+sensitive_dp_ids: [1, 2, 3, 54, 61, 70, 71, 73]
+entities:
+  lock: []
+  binary_sensor:
+    - dp_id: 47
+      translation_key: lock_motor_state
+      entity_category: diagnostic
+      dp_type: 1
+  sensor:
+    - dp_id: 9
+      translation_key: battery_state
+      device_class: enum
+      entity_category: diagnostic
+      options: [high, medium, low, poweroff]
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 21
+      translation_key: alarm_lock
+      icon: mdi:alert
+      device_class: enum
+      options: [wrong_finger, low_battery]
+      entity_category: diagnostic
+    - dp_id: 62
+      translation_key: unlock_phone_remote
+      icon: mdi:cellphone-lock
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+    - dp_id: 63
+      translation_key: unlock_voice_remote
+      icon: mdi:microphone
+      suggested_display_precision: 0
+      enabled_by_default: false
+      entity_category: diagnostic
+  switch:
+    - dp_id: 32
+      translation_key: reverse_lock
+      name: Reverse lock
+      entity_category: config
+      dp_type: 1
+    - dp_id: 33
+      translation_key: automatic_lock
+      entity_category: config
+      dp_type: 1
+    - dp_id: 44
+      translation_key: rtc_lock
+      name: RTC lock
+      entity_category: config
+      dp_type: 1
