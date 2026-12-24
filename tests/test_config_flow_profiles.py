@@ -177,6 +177,32 @@ async def test_active_claim_blocks_duplicate_verification(hass: HomeAssistant) -
     detect.assert_not_called()
 
 
+async def test_el605a_probe_forces_classic_login_despite_cloud_sec_key(
+    hass: HomeAssistant,
+) -> None:
+    """The EL605A descriptor forces classic login even with a cloud sec_key."""
+    flow = build_flow(hass)
+    info = discovery()
+    info.device = make_device()._ble_device
+    credentials = replace(
+        make_credentials(category="jtmspro", product_id="2hmqh0ty"),
+        sec_key="cloud-sec-key",
+    )
+    assert credentials.login_sec_key == "cloud-sec-key"
+    with patch(
+        DETECT, new=AsyncMock(side_effect=verified_by(ConnectionProfile.V4_20))
+    ) as detect:
+        verified, uuid, error = await flow._async_verify_v4(
+            cast(Any, info), credentials
+        )
+    assert error == ""
+    assert uuid == credentials.uuid
+    assert detect.call_args.kwargs["legacy_login"] is True
+    assert verified is not None
+    assert verified.security_mode is SecurityMode.CLASSIC
+    assert verified.login_sec_key is None
+
+
 async def configured_flow(
     hass: HomeAssistant,
 ) -> tuple[TuyaBLEConfigFlow, MockConfigEntry]:
