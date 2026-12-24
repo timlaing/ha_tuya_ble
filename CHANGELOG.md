@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning].
 ### Fixed
 
 - **Credentials identifiers withheld from `repr`**: `uuid` and `device_id` on `TuyaBLEDeviceCredentials` are excluded from the dataclass `repr`, like `sec_key` and `ble_unlock_check` already were, so a debug log of the credentials cannot expose them (#360).
+- **Classic login for the EL605A Knob Lock (`jtmspro` / `2hmqh0ty`)**: the descriptor now declares `security_mode: classic`, matching its sibling `qcrilcpr`, so setup and the options flow only try the classic login instead of a Security V2 device-info request this firmware never answers. Ported from ha-tuya-ble/ha_tuya_ble#381.
 
 ## [2.16.0] - 2026-12-18
 

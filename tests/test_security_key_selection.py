@@ -454,6 +454,22 @@ def test_runtime_follows_the_saved_security_mode(
     assert device.security_v2 is security_v2
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        (SecurityMode.CLASSIC, None),
+        (SecurityMode.V2, SEC_KEY),
+        (None, SEC_KEY),
+    ],
+)
+def test_login_sec_key_follows_the_security_mode(
+    mode: SecurityMode | None, expected: str | None
+) -> None:
+    """A classic login leaves the stored sec_key unused."""
+    credentials = replace(v2_credentials(), security_mode=mode)
+    assert credentials.login_sec_key == expected
+
+
 async def test_saved_classic_mode_runs_a_classic_session() -> None:
     """Runtime with a stored sec_key and classic mode sends flags 4 and 5."""
     credentials = _build_credentials_from_entry(
