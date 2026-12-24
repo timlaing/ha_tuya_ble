@@ -34,6 +34,26 @@ def test_credentials_str_hides_secrets() -> None:
     assert "product_name: Product" in text
 
 
+def test_credentials_repr_hides_identifiers() -> None:
+    """Assert repr withholds the UUID and device ID while fields stay usable."""
+    creds = TuyaBLEDeviceCredentials(
+        uuid="1234567890abcdef",
+        local_key="abcdef",
+        device_id="device123",
+        category="wk",
+        product_id="drlajpqc",
+        device_name="Device",
+        product_model="Model",
+        product_name="Product",
+    )
+    text = repr(creds)
+    assert "1234567890abcdef" not in text
+    assert "device123" not in text
+    assert "product_id='drlajpqc'" in text
+    assert creds.uuid == "1234567890abcdef"
+    assert creds.device_id == "device123"
+
+
 def test_credentials_defaults_none() -> None:
     """Assert the functions and status_range fields default to None."""
     creds = TuyaBLEDeviceCredentials(

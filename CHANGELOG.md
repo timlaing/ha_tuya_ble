@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Fixed
+
+- **Credentials identifiers withheld from `repr`**: `uuid` and `device_id` on `TuyaBLEDeviceCredentials` are excluded from the dataclass `repr`, like `sec_key` and `ble_unlock_check` already were, so a debug log of the credentials cannot expose them (#360).
+
 ## [2.16.0] - 2026-12-18
 
 ### Added

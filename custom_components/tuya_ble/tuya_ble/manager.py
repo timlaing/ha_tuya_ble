@@ -21,9 +21,9 @@ _LOGGER = logging.getLogger(__name__)
 class TuyaBLEDeviceCredentials:
     """Credentials needed to connect to a Tuya BLE device."""
 
-    uuid: str
+    uuid: str = field(repr=False)
     local_key: str
-    device_id: str
+    device_id: str = field(repr=False)
     category: str
     product_id: str
     device_name: str | None
