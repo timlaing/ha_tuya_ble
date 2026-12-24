@@ -280,6 +280,10 @@ reference, including every category this integration does not use, is in
 - **`znhsb` officially means "Smart glass,"** although the `cdlandip` product listed above is a
   smart water bottle. There is no glass device to compare it to, so the name is not a guide.
 
+## Pool skimmers (category_id `ycjqr`)
+
+- **Pool Skimmer V1T** (product_id `etyv1vi5`, sold as Gadnic and other brands, ported from ha-tuya-ble/ha_tuya_ble#378): cleaning switch (run state on DP 5: 2 = cleaning, 1 = paused; turning on writes work-mode auto on DP 3, turning off sends the DP 4 stop toggle, which pause/run toggles, so commands are only sent when the reported state differs), direction select (DP 4: forward, backward, turn left, turn right, stop), suction select (DP 7: strong, normal), battery (DP 6) and cleaning time in minutes (DP 9). Legacy key derivation (`security_mode: classic`).
+
 ## Window cleaning robots (category_id `ccjqr`)
 
 - **CHYW200.ABIR Window Cleaner Robot** (product_id `pnxl0r3l`). A vacuum entity starts and stops cleaning (DP 1), reports its activity from the status (DP 4) and offers the cleaning mode (DP 2: smart, Z pattern, N pattern, edge, spot) as its fan speed. Also exposed: cleaning mode and direction (DP 3) selects, a status sensor, cleaning time in minutes (DP 6), a fault problem sensor (DP 11), an automatic water spray switch (DP 103) and a hidden-by-default cleaning switch on DP 1. Limitations: no pause or return-to-base (the device has no data point for them); choosing a cleaning mode does not start cleaning; the status and mode orders come from the reporter's mapping, not the Tuya cloud schema.

@@ -567,6 +567,23 @@
           "11h": "11 hours",
           "12h": "12 hours"
         }
+      },
+      "direction_control": {
+        "name": "Direction",
+        "state": {
+          "forward": "Forward",
+          "backward": "Backward",
+          "turn_left": "Turn left",
+          "turn_right": "Turn right",
+          "stop": "Stop"
+        }
+      },
+      "suction": {
+        "name": "Suction",
+        "state": {
+          "strong": "Strong",
+          "normal": "Normal"
+        }
       }
     },
     "sensor": {
@@ -876,6 +893,9 @@
       },
       "distance_to_liquid": {
         "name": "Distance to liquid"
+      },
+      "clean_time": {
+        "name": "Cleaning time"
       }
     },
     "switch": {
@@ -968,6 +988,9 @@
       },
       "free_passage_mode": {
         "name": "Free passage mode"
+      },
+      "skimmer_cleaning": {
+        "name": "Cleaning"
       }
     },
     "text": {
