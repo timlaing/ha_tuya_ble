@@ -1551,6 +1551,7 @@ async def test_unknown_cloud_failure_reason_falls_back(
 def test_forced_classic_login_follows_descriptor() -> None:
     """Only products marked as legacy in their descriptor force classic."""
     assert _forced_classic_login("jtmspro", "y2yaegze") is True
+    assert _forced_classic_login("jtmspro", "2hmqh0ty") is True
     assert _forced_classic_login("jtmspro", "dappsdq4") is False
     assert _forced_classic_login(None, "y2yaegze") is False
     assert _forced_classic_login("jtmspro", "unknown") is False
@@ -1560,6 +1561,7 @@ def test_forced_security_mode_follows_descriptor() -> None:
     """The SecKey classic product (#257) forces v2; unmarked products do not."""
     assert _forced_security_mode("jtmspro", "ahz7wpy9") is SecurityMode.V2
     assert _forced_security_mode("jtmspro", "y2yaegze") is SecurityMode.CLASSIC
+    assert _forced_security_mode("jtmspro", "2hmqh0ty") is SecurityMode.CLASSIC
     assert _forced_security_mode("jtmspro", "dappsdq4") is None
     assert _forced_security_mode(None, "ahz7wpy9") is None
     assert _forced_security_mode("jtmspro", "unknown") is None

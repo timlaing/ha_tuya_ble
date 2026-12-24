@@ -3,6 +3,9 @@ product_id: 2hmqh0ty
 device_name: EL605A Knob Lock
 model_name: EL605A
 sensitive_dp_ids: [71]
+# The firmware ignores the Security V2 login although the cloud returns a
+# sec_key, so only the classic login is tried (same as its sibling qcrilcpr).
+security_mode: classic
 # Source PR315 proves battery and empty RAW unlock. No numeric state DP/schema.
 entities:
   button:
