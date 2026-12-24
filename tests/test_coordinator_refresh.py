@@ -43,12 +43,13 @@ REFRESH_TIMEOUT = "custom_components.tuya_ble.coordinator.STATUS_REFRESH_TIMEOUT
 class _SelfCancellingStatusDevice(StatusRecordingDevice):
     """Device double whose status task cancels itself without a replacement."""
 
-    async def update(self) -> None:
+    async def update(self) -> bool:
         """Cancel this request so the refresh sees an unrelated cancellation."""
         self.status_requests.append(1)
         task = asyncio.current_task()
         assert task is not None
         task.cancel()
+        return False
 
 
 class _ReplacingStatusDevice(StatusRecordingDevice):
@@ -63,7 +64,7 @@ class _ReplacingStatusDevice(StatusRecordingDevice):
         self.original_task: asyncio.Task[None] | None = None
         self.replacement_task: asyncio.Task[None] | None = None
 
-    async def update(self) -> None:
+    async def update(self) -> bool:
         """Open the link on the first request, then stay in flight."""
         self.status_requests.append(1)
         # Yield so `async_create_task` stores this task before the callback
@@ -78,6 +79,7 @@ class _ReplacingStatusDevice(StatusRecordingDevice):
         self.replacement_task = asyncio.current_task()
         self.replacement_started.set()
         await asyncio.Event().wait()
+        return False
 
 
 def _make_entity(

@@ -189,6 +189,9 @@
       },
       "manual_lock": {
         "name": "Lock"
+      },
+      "refresh_status": {
+        "name": "Refresh status"
       }
     },
     "lock": {
@@ -1012,6 +1015,12 @@
     },
     "button_press_failed": {
       "message": "The device did not confirm the button press. Check the device before pressing again, as the press may already have been carried out."
+    },
+    "refresh_status_failed": {
+      "message": "Could not get the status of the device ({error})."
+    },
+    "refresh_status_unacknowledged": {
+      "message": "The device did not answer the status request."
     },
     "option_not_settable": {
       "message": "{option} can only be reported by this device, not set. Choose one of: {settable}."

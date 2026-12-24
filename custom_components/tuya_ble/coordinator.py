@@ -257,6 +257,10 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._async_request_status()
             self.async_update_listeners()
 
+    async def _async_status_request(self) -> None:
+        """Issue the status request and discard its acknowledgement result."""
+        await self.device.update()
+
     @callback
     def _async_request_status(self) -> None:
         """Ask a freshly connected device for the data points it holds.
@@ -270,7 +274,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.debug("%s: Requesting device status", self.device.address)
         if self._status_task is not None:
             self._status_task.cancel()
-        self._status_task = self.hass.async_create_task(self.device.update())
+        self._status_task = self.hass.async_create_task(self._async_status_request())
         self._status_task.add_done_callback(self._async_status_request_done)
 
     @callback

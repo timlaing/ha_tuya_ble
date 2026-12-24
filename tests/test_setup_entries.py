@@ -83,13 +83,16 @@ async def test_async_setup_entry_force_add(hass: HomeAssistant, name: str) -> No
     hass.data[DOMAIN] = {entry.entry_id: data}
 
     async_add_entities = MagicMock()
-    with patch.object(mod, class_name) as entity_cls:
+    with (
+        patch.object(mod, class_name) as entity_cls,
+        patch.object(button, "TuyaBLERefreshStatusButton") as refresh_cls,
+    ):
         await mod.async_setup_entry(hass, entry, async_add_entities)
 
     assert async_add_entities.called
     entities = async_add_entities.call_args[0][0]
     assert entities
-    assert entity_cls.call_count == len(entities)
+    assert entity_cls.call_count + refresh_cls.call_count == len(entities)
 
 
 @pytest.mark.parametrize("name", sorted(PLATFORMS))
@@ -102,7 +105,10 @@ async def test_async_setup_entry_requires_datapoint(
     # Build a category/product whose mappings are NOT force_add, then confirm
     # the has_id gate is exercised for both outcomes.
     category, product_id = _first_product(mod)
-    with patch.object(mod, class_name):
+    with (
+        patch.object(mod, class_name),
+        patch.object(button, "TuyaBLERefreshStatusButton"),
+    ):
         data = _data(category, product_id, has_id=False)
         entry = SimpleNamespace(entry_id="entry1")
         hass.data[DOMAIN] = {entry.entry_id: data}

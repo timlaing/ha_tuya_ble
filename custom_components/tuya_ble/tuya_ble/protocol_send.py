@@ -429,15 +429,16 @@ class TuyaBLEProtocolSendMixin:
         code: TuyaBLECode,
         data: bytes,
         wait_for_response: bool = True,
-    ) -> None:
+    ) -> bool:
         """Send packet to device and optionally wait for its response.
 
-        A response that never arrives is a failure, not a silent success:
-        raising lets callers such as the datapoint rollback treat the write as
-        unconfirmed instead of leaving local state ahead of the device.
+        Return whether the request was acknowledged. A response that never
+        arrives is a failure, not a silent success: raising lets callers such
+        as the datapoint rollback treat the write as unconfirmed instead of
+        leaving local state ahead of the device.
         """
         if self._expected_disconnect:
-            return
+            return False
         # Restart the idle timer before and after: an on-demand link must not
         # close under a command, and stays open for the idle delay after it.
         self._note_activity()
@@ -445,7 +446,7 @@ class TuyaBLEProtocolSendMixin:
             was_ready = self._is_ready()
             await self._ensure_connected()
             if self._expected_disconnect:  # noqa: S2583
-                return
+                return False
             if self._implicit_session and (
                 code == TuyaBLECode.FUN_SENDER_PAIR
                 or (code == TuyaBLECode.FUN_SENDER_DEVICE_STATUS and not was_ready)
@@ -455,7 +456,7 @@ class TuyaBLEProtocolSendMixin:
                     self.address,
                     code.name,
                 )
-                return
+                return True
             client = self._client
             sent = await self._send_packet_while_connected(
                 code, data, 0, wait_for_response
@@ -467,6 +468,7 @@ class TuyaBLEProtocolSendMixin:
                 raise TuyaBLEResponseTimeoutError(code.name)
             if self._implicit_session and code == TuyaBLECode.FUN_SENDER_DPS_V4:
                 await self._refresh_after_write(client)
+            return True
         finally:
             self._note_activity()
 
