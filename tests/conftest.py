@@ -264,9 +264,10 @@ class StatusRecordingDevice(TuyaBLEDevice):
         )
         self.status_requests: list[int] = []
 
-    async def update(self) -> None:
+    async def update(self) -> bool:
         """Record the status request the coordinator issues on connect."""
         self.status_requests.append(1)
+        return True
 
 
 class EntityDevice(StatusRecordingDevice):

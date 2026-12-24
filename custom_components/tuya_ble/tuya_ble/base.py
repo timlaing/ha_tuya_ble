@@ -267,10 +267,14 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             TuyaBLECode.FUN_SENDER_PAIR, self._build_pairing_request()
         )
 
-    async def update(self) -> None:
-        """Request the current device status."""
+    async def update(self) -> bool:
+        """Request the current device status and report acknowledgement.
+
+        The datapoints themselves arrive separately and reach the registered
+        callbacks.
+        """
         _LOGGER.debug("%s: Updating", self.address)
-        await self._send_packet(
+        return await self._send_packet(
             TuyaBLECode.FUN_SENDER_DEVICE_STATUS,
             b"",
             wait_for_response=self._connection_profile is None,

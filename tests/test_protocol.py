@@ -60,7 +60,7 @@ def login_key(h: ProtocolHarness) -> bytes:
     return h.device._login_key
 
 
-async def conclude(coro: Coroutine[Any, Any, None], feed: Callable[[], None]) -> None:
+async def conclude(coro: Coroutine[Any, Any, Any], feed: Callable[[], None]) -> None:
     """Run a coroutine while feeding notifications into the device."""
     task = asyncio.ensure_future(coro)
     await asyncio.sleep(0)

@@ -77,9 +77,10 @@ async def test_only_verified_report_ids_and_no_write_entities(
     for dp_id in range(1, 119):
         add_dp(device, dp_id, Type.DT_VALUE, 1)
     for name, (platform, _) in PLATFORMS.items():
-        if name not in {"sensor", "binary_sensor"}:
-            entities, _ = await _setup(hass, device, platform)
-            assert entities == []
+        if name in {"sensor", "binary_sensor", "button"}:
+            continue
+        entities, _ = await _setup(hass, device, platform)
+        assert entities == []
     for name in ("sensor", "binary_sensor"):
         assert all(not d.force_add for d in descriptor.get(name))
 

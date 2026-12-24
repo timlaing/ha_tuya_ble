@@ -176,6 +176,8 @@ def test_english_labels_and_exception_object(filename: str) -> None:
     assert set(data["exceptions"]) == {
         "invalid_fan_speed",
         "button_press_failed",
+        "refresh_status_failed",
+        "refresh_status_unacknowledged",
         "option_not_settable",
         "ble_unlock_check_missing",
         "ble_unlock_check_invalid",

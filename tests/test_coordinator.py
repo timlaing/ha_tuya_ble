@@ -54,15 +54,16 @@ def session_key(harness: ProtocolHarness) -> bytes:
 class _PendingStatusDevice(StatusRecordingDevice):
     """Device double whose status request never completes."""
 
-    async def update(self) -> None:
+    async def update(self) -> bool:
         """Stay in flight so a test can observe the pending task."""
         await asyncio.Event().wait()
+        return False
 
 
 class _FailingStatusDevice(StatusRecordingDevice):
     """Device double whose status request fails like a dropped BLE link."""
 
-    async def update(self) -> None:
+    async def update(self) -> bool:
         """Fail the way the protocol layer does after a transient BLE drop."""
         self.status_requests.append(1)
         raise BleakError("communication failed")

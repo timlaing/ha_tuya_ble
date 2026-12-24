@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ from homeassistant.components.button import (
     ButtonEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -19,6 +21,17 @@ from .const import DOMAIN
 from .device_registry import DeviceRegistryError, EntityDescriptor, get_registry
 from .devices import TuyaBLECoordinator, TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
 from .tuya_ble import BLE_CONNECTION_EXCEPTIONS, TuyaBLEDataPointType, TuyaBLEDevice
+
+# Upper bound for one status request, connecting included. Connecting retries
+# internally, so without a cap a press could hang for minutes when the device
+# is out of range.
+STATUS_REQUEST_TIMEOUT = 60
+
+REFRESH_STATUS_DESCRIPTION = ButtonEntityDescription(
+    key="refresh_status",
+    icon="mdi:refresh",
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
 
 TuyaBLEButtonIsAvailable = Callable[["TuyaBLEButton", TuyaBLEProductInfo], bool] | None
 TuyaBLEButtonSetter = (
@@ -184,6 +197,46 @@ class TuyaBLEButton(TuyaBLEEntity, ButtonEntity):  # pylint: disable=abstract-me
         return result
 
 
+class TuyaBLERefreshStatusButton(TuyaBLEEntity, ButtonEntity):  # pylint: disable=abstract-method
+    """Ask the device to report all of its datapoints.
+
+    Devices only push a datapoint when it changes, and some report slowly
+    changing values such as the battery level only every few hours. With the
+    on-demand connection policy the link is rarely up when that happens, so
+    those values never reach Home Assistant. This button sends the status
+    request the integration otherwise only sends once after setup; the device
+    answers with every datapoint. It writes nothing to the device. In
+    on-demand mode the link is dropped again after the usual idle delay.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: TuyaBLECoordinator,
+        device: TuyaBLEDevice,
+        product: TuyaBLEProductInfo,
+    ) -> None:
+        super().__init__(hass, coordinator, device, product, REFRESH_STATUS_DESCRIPTION)
+
+    async def async_press(self) -> None:
+        """Request a full status report from the device."""
+        try:
+            acknowledged = await asyncio.wait_for(
+                self.device.update(), STATUS_REQUEST_TIMEOUT
+            )
+        except (TimeoutError, *BLE_CONNECTION_EXCEPTIONS) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="refresh_status_failed",
+                translation_placeholders={"error": type(err).__name__},
+            ) from err
+        if not acknowledged:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="refresh_status_unacknowledged",
+            )
+
+
 async def async_setup_entry(  # noqa: S7503
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -192,7 +245,14 @@ async def async_setup_entry(  # noqa: S7503
     """Set up Tuya BLE button entities for the config entry."""
     data: TuyaBLEData = hass.data[DOMAIN][entry.entry_id]
     mappings = get_mapping_by_device(data.device)
-    entities: list[TuyaBLEButton] = []
+    entities: list[ButtonEntity] = [
+        TuyaBLERefreshStatusButton(
+            hass,
+            data.coordinator,
+            data.device,
+            data.product,
+        )
+    ]
     for button_mapping in mappings:
         if button_mapping.force_add or data.device.datapoints.has_id(
             button_mapping.dp_id, button_mapping.dp_type
