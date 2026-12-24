@@ -1,7 +1,7 @@
 # Smart Key Box FP (key safe with fingerprint reader). DPs from the cloud schema:
 # no bolt state DP (no 46/47), so unlock is a button on the raw DP71 like EL605A.
-# Hardware-tested on 2.16.0: DP71 unlock opens the box, DP8 battery reports every
-# few seconds while connected. DP19 (unlock_ble) is reported but not mapped.
+# DP8 battery, DP12 last fingerprint ID, DP21 lock alarm. DP19 (unlock_ble) is
+# reported in the schema but not mapped.
 category: jtmspro
 product_id: 1lwmryrn
 device_name: Smart Key Box FP
