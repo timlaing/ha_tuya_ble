@@ -135,7 +135,7 @@ pretty = true
 
 
 [tool.pylint.main]
-jobs = 0
+jobs = 1
 
 [tool.pylint."messages control"]
 disable = [
