@@ -15,6 +15,7 @@ from custom_components.tuya_ble.device_descriptors import handlers
 from custom_components.tuya_ble.device_descriptors.handlers import (
     battery,
     measurement,
+    pool_skimmer,
     raw,
     rssi,
     temperature,
@@ -221,6 +222,80 @@ def test_water_valve_set_off() -> None:
     assert len(switch.sent) == 1
     assert switch.sent[0][0][0] == 1
     assert switch.sent[0][0][2] is False
+
+
+def _skimmer_switch(run_state: Any) -> Any:
+    """Build a pool-skimmer switch fake reporting ``run_state`` (or none)."""
+    switch: Any = SimpleNamespace(sent=[])
+
+    def _send_one(dp_id: int, dp_type: object, value: object) -> None:
+        switch.sent.append((dp_id, dp_type, value))
+
+    class _Datapoints(dict[int, Any]):
+        def __getitem__(self, key: int) -> Any:
+            return dict.get(self, key)
+
+    switch.send_dp_value = _send_one
+    reported = {} if run_state is None else {5: make_datapoint(run_state)}
+    switch.device = SimpleNamespace(datapoints=_Datapoints(reported))
+    return switch
+
+
+@pytest.mark.parametrize(("run_state", "expected"), [(2, True), (1, False)])
+def test_pool_skimmer_cleaning_running(run_state: int, expected: bool) -> None:
+    """DP 5 = 2 means cleaning, any other value means paused."""
+    switch = _skimmer_switch(run_state)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    assert pool_skimmer.cleaning_running(switch, product) is expected
+
+
+@pytest.mark.parametrize("reported", [None, "no-value"])
+def test_pool_skimmer_cleaning_running_unknown(reported: Any) -> None:
+    """A missing run-state report (or value) gives an unknown state."""
+    switch = _skimmer_switch(None)
+    if reported == "no-value":
+        switch.device.datapoints[5] = make_datapoint(None)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    assert pool_skimmer.cleaning_running(switch, product) is None
+
+
+def test_pool_skimmer_turn_on_writes_auto_mode() -> None:
+    """Turning on a paused skimmer writes work mode auto (DP 3 = 0)."""
+    switch = _skimmer_switch(1)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    pool_skimmer.set_cleaning(switch, product, True)
+    assert switch.sent == [(3, TuyaBLEDataPointType.DT_ENUM, 0)]
+
+
+def test_pool_skimmer_turn_on_without_report_writes_auto_mode() -> None:
+    """Turning on with no reported state still writes work mode auto."""
+    switch = _skimmer_switch(None)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    pool_skimmer.set_cleaning(switch, product, True)
+    assert switch.sent == [(3, TuyaBLEDataPointType.DT_ENUM, 0)]
+
+
+def test_pool_skimmer_turn_off_sends_stop_toggle() -> None:
+    """Turning off a running skimmer sends the stop toggle (DP 4 = 4)."""
+    switch = _skimmer_switch(2)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    pool_skimmer.set_cleaning(switch, product, False)
+    assert switch.sent == [(4, TuyaBLEDataPointType.DT_ENUM, 4)]
+
+
+@pytest.mark.parametrize(
+    ("run_state", "requested"), [(2, True), (1, False), (None, False)]
+)
+def test_pool_skimmer_command_is_idempotent(run_state: Any, requested: bool) -> None:
+    """No command is sent when the reported state already matches.
+
+    The stop command toggles pause/run, so sending it while paused would
+    start the skimmer instead of stopping it.
+    """
+    switch = _skimmer_switch(run_state)
+    product = TuyaBLEProductInfo(name="Pool Skimmer V1T")
+    pool_skimmer.set_cleaning(switch, product, requested)
+    assert switch.sent == []
 
 
 def _valve_switch_with(datapoints: dict[int, Any]) -> Any:

@@ -308,6 +308,7 @@ The integration supports a broad range of Tuya BLE devices across the following 
 | Electric blankets (`dr`)                 | Goldair SmartSleep multi-zone blanket                                                                                                  |
 | Generators (`qt`)                        | MaXpeedingRods MXR4000GT inverter generator                                                                                            |
 | Window cleaning robots (`ccjqr`)         | CHYW200.ABIR window cleaner                                                                                                            |
+| Pool skimmers (`ycjqr`)                  | Pool Skimmer V1T solar pool skimmer                                                                                                    |
 | Water meters (`slj`)                     | RESTMO FML026A Bluetooth water meter                                                                                                   |
 | Aroma diffusers (`jsq`)                  | Dituo DT-T2190A aroma diffuser                                                                                                         |
 | Cooking thermometers (`swtz`)            | GRILLMEISTER / SK-T100, [BTH08](docs/devices/bth08.md) meat thermometers                                                               |

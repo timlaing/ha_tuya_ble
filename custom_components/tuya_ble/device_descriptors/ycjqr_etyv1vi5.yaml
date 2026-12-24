@@ -1,0 +1,49 @@
+# Pool Skimmer V1T solar pool skimmer robot (sold as Gadnic and other
+# brands), ported from ha-tuya-ble/ha_tuya_ble#378. Legacy key derivation:
+# the firmware does not answer with the Security V2 login key.
+# DP 3 work mode (0 auto / 1 manual) has no entity: the cleaning switch
+# writes 0 to resume cleaning. DP 4 direction (stop = 4 toggles pause/run)
+# and DP 5 run state (2 cleaning / 1 paused) drive the switch handler in
+# handlers/pool_skimmer.py.
+category: ycjqr
+product_id: etyv1vi5
+device_name: Pool Skimmer V1T
+model_name: Pool Skimmer V1T
+security_mode: classic
+entities:
+  switch:
+    - dp_id: 5
+      translation_key: skimmer_cleaning
+      name: Cleaning
+      icon: mdi:pool
+      dp_type: 4
+      handlers:
+        read: pool_skimmer.cleaning_running
+        write: pool_skimmer.set_cleaning
+  select:
+    - dp_id: 4
+      translation_key: direction_control
+      name: Direction
+      icon: mdi:navigation
+      dp_type: 4
+      options: [forward, backward, turn_left, turn_right, stop]
+    - dp_id: 7
+      translation_key: suction
+      name: Suction
+      icon: mdi:fan
+      dp_type: 4
+      options: [strong, normal]
+  sensor:
+    - dp_id: 6
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 9
+      translation_key: clean_time
+      name: Cleaning time
+      icon: mdi:timer-outline
+      device_class: duration
+      unit: min
+      state_class: measurement
