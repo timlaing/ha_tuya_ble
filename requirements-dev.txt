@@ -9,7 +9,7 @@ dbus-fast==5.2.0
 # .pre-commit-config.yaml.
 home-assistant-frontend==20261125.6
 mypy
-prek>=0.6.1
+prek>=0.6.2
 pycryptodome
 pylint
 pytest-cov
