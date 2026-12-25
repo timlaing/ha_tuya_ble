@@ -7,7 +7,7 @@ dbus-fast==5.2.0
 # Keep the `ruff` and `yamllint` pins in step with the `rev`s of the
 # astral-sh/ruff-pre-commit and adrienverge/yamllint hook repos in
 # .pre-commit-config.yaml.
-home-assistant-frontend==20261125.6
+home-assistant-frontend==20261125.7
 mypy
 prek>=0.6.1
 pycryptodome
