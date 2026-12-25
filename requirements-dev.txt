@@ -13,7 +13,7 @@ prek>=0.6.1
 pycryptodome
 pylint
 pytest-cov
-pytest-homeassistant[bluetooth]==2026.12.2
+pytest-homeassistant[bluetooth]==2026.12.3
 pytest-timeout==2.4.0
 ruff==0.17.7
 tuya-device-handlers
