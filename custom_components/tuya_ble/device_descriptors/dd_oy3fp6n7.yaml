@@ -1,0 +1,23 @@
+category: dd
+product_id: oy3fp6n7
+device_name: Smart Ceiling Light 2
+model_name: oy3fp6n7
+# Diagnostics cloud local_strategy: switch_led=1, work_mode=2,
+# bright_value=3 (10-1000), temp_value=4 (0-1000), colour_data=5
+# (dj_v2_color_alg, 12-digit hex h/s/v), countdown=7. Restate the full light
+# block because a product descriptor replaces the category defaults, which
+# assume a 0-100 colour-temperature range.
+entities:
+  light:
+    - translation_key: switch_led
+      name: Ceiling light
+      switch_dp_id: 1
+      color_mode_dp_id: 2
+      brightness_dp_id: 3
+      color_temp_dp_id: 4
+      color_data_dp_id: 5
+      brightness_min: 10
+      brightness_max: 1000
+      color_temp_min: 0
+      color_temp_max: 1000
+      brightness_dp_in_color_mode: true

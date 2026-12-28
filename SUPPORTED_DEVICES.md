@@ -195,6 +195,7 @@ Entities: battery, temperature, charge/discharge current and voltage, tool diagn
 - Comfamoli Sunset Lamp (product_id `6jxcdae1`).
 - RGB Strip Light (product_id `0qgrjxum`).
 - RGBWIC Strip Light-3M (product_id `erx2ivxa`): brightness stays on DP3 (10–1000) even in colour mode; colour data DP5 carries only colour, so brightness and colour commands now work. No colour-temperature DP is reported.
+- Smart Ceiling Light 2 (product_id `oy3fp6n7`): on/off (DP 1), internal `work_mode` (DP 2), brightness (DP 3, 10–1000), colour temperature (DP 4, 0–1000) and colour data (DP 5, `dj_v2_color_alg` 12-digit hex). Brightness stays on DP 3 in colour mode; countdown (DP 7) is not exposed.
 
 Entities: on/off, brightness, RGB color; color temperature on products that report a color-temperature DP.
 

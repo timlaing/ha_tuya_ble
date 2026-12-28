@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Added
+
+- **Smart Ceiling Light 2 (`dd` / `oy3fp6n7`, #354)**: on/off (DP 1), internal `work_mode` (DP 2), brightness (DP 3, 10–1000) and colour temperature (DP 4, 0–1000) from the diagnostics cloud schema, replacing the `dd` category's 0–100 colour-temperature default that produced out-of-range writes; colour data (DP 5, `dj_v2_color_alg`) keeps brightness on DP 3 in colour mode. Countdown (DP 7) is not exposed. Thanks to @volosankops5-cmd and @volosanko96-web for the report and diagnostics.
+
 ## [2.17.0] - 2026-12-24
 
 ### Added
