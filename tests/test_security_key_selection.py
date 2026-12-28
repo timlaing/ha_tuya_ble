@@ -45,7 +45,12 @@ from custom_components.tuya_ble.tuya_ble import (
     decode_fd50_identity_record,
     decode_tuya_ble_advertisement,
 )
+from custom_components.tuya_ble.tuya_ble import (
+    probe as probe_module,
+)
+from custom_components.tuya_ble.tuya_ble.const import TuyaBLECode
 from custom_components.tuya_ble.tuya_ble.manager import TuyaBLEDeviceCredentials
+from custom_components.tuya_ble.tuya_ble.probe import CLASSIC_FALLBACK_PROFILES
 from custom_components.tuya_ble.tuya_ble.security import security_modes
 from tests import test_advertisement
 from tests.conftest import make_device, verified_by
@@ -76,6 +81,12 @@ NO_V2 = b"\x41\x00\x00\x08abcdefgh"
 PROBE_CONNECT = "custom_components.tuya_ble.tuya_ble.probe.establish_connection"
 DETECT = "custom_components.tuya_ble.config_flow.async_detect_v4_credentials"
 EXPECTED = frozenset({1, 3})
+
+
+@pytest.fixture(autouse=True)
+def isolated_probe_cleanups(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep timed-out mock probes from blocking probes in another test."""
+    monkeypatch.setattr(probe_module, "_pending_probe_cleanup", {})
 
 
 def _drop_unknown_flag(firmware: FakeV4Firmware, dropped: list[int]) -> None:
@@ -132,6 +143,38 @@ class V2OnlyFirmware(SecurityV2Firmware):
             _drop_unknown_flag(self, self.dropped)
 
 
+class SilentDeviceInfoFirmware(FakeV4Firmware):
+    """Never answer DEVICE_INFO, for any login key or frame shape."""
+
+    def __init__(
+        self, credentials: TuyaBLEDeviceCredentials, report_data: bytes
+    ) -> None:
+        super().__init__(credentials, report_data)
+        self.dropped: list[int] = []
+
+    async def write_gatt_char(
+        self, gatt_char: str, data: bytes, response: bool
+    ) -> None:
+        try:
+            await super().write_gatt_char(gatt_char, data, response)
+        except KeyError:
+            _drop_unknown_flag(self, self.dropped)
+
+    def _answer(self, seq_num: int, code: int, data: bytes, flag: int) -> None:
+        if code == TuyaBLECode.FUN_SENDER_DEVICE_INFO.value:
+            return
+        super()._answer(seq_num, code, data, flag)
+
+
+class ClassicV420Firmware(ClassicOnlyFirmware):
+    """Answer only the classic default 20-byte device-info capacity."""
+
+    def _answer(self, seq_num: int, code: int, data: bytes, flag: int) -> None:
+        if code == TuyaBLECode.FUN_SENDER_DEVICE_INFO.value and data == b"\x00\xf3":
+            return
+        super()._answer(seq_num, code, data, flag)
+
+
 def _establish(
     clients: list[Any], build: Callable[[], Any]
 ) -> Callable[..., Awaitable[Any]]:
@@ -164,6 +207,7 @@ async def _detect(
     build: Callable[[], Any],
     clients: list[Any],
     stages: list[ProbeStage],
+    **kwargs: Any,
 ) -> TuyaBLEDeviceCredentials | None:
     timeout, mtu = _fast_probe()
     with timeout, mtu, patch(PROBE_CONNECT, side_effect=_establish(clients, build)):
@@ -173,6 +217,7 @@ async def _detect(
             credentials,
             EXPECTED,
             stages=stages,
+            **kwargs,
         )
 
 
@@ -181,7 +226,8 @@ def _sent_flags(clients: list[Any]) -> list[int]:
     return [
         flag
         for client in clients
-        for flag in [frame[3] for frame in client.received] + client.dropped
+        for flag in [frame[3] for frame in client.received]
+        + getattr(client, "dropped", [])
     ]
 
 
@@ -346,21 +392,128 @@ async def test_supported_security_v2_falls_back_when_classic_is_ignored(
     assert LOCAL_KEY not in caplog.text
 
 
-async def test_enabled_security_v2_never_sends_a_classic_frame() -> None:
-    """Switched-on firmware rejects flags below 14, so none are sent."""
+async def test_enabled_security_v2_falls_back_to_bounded_classic_login(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A silent V2-enabled device can verify with the bounded classic fallback."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    stages: list[ProbeStage] = []
+    with caplog.at_level(logging.DEBUG):
+        result = await _detect(
+            ENABLED,
+            credentials,
+            lambda: ClassicOnlyFirmware(credentials, SHADE_DATA),
+            clients,
+            stages,
+        )
+    assert result is not None
+    assert result.connection_profile == ConnectionProfile.V2_APP
+    assert result.security_mode == SecurityMode.CLASSIC
+    assert result.login_sec_key is None
+    assert len(clients) == len(ConnectionProfile) + 1
+    assert set(_sent_flags(clients[: len(ConnectionProfile)])) == {14}
+    assert _sent_flags(clients[len(ConnectionProfile) :]) == [4, 5, 5]
+    assert ProbeStage.DEVICE_INFO in stages
+    assert ProbeStage.MISSING_SEC_KEY not in stages
+    assert "bounded classic fallback" in caplog.text
+    assert SEC_KEY not in caplog.text
+    assert LOCAL_KEY not in caplog.text
+
+
+async def test_classic_fallback_second_profile_verifies() -> None:
+    """The fallback reaches v4_20 when v2_app stays silent on classic keys."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    result = await _detect(
+        ENABLED,
+        credentials,
+        lambda: ClassicV420Firmware(credentials, SHADE_DATA),
+        clients,
+        [],
+    )
+    assert result is not None
+    assert result.connection_profile == ConnectionProfile.V4_20
+    assert result.security_mode == SecurityMode.CLASSIC
+    assert len(clients) == len(ConnectionProfile) + 2
+    assert set(_sent_flags(clients[: len(ConnectionProfile)])) == {14}
+    assert set(_sent_flags(clients[len(ConnectionProfile) :])) == {4, 5}
+
+
+async def test_enabled_security_v2_success_never_sends_a_classic_frame() -> None:
+    """A device that answered V2 device-info verifies without a classic frame."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    result = await _detect(
+        ENABLED,
+        credentials,
+        lambda: V2OnlyFirmware(credentials, SHADE_DATA),
+        clients,
+        [],
+    )
+    assert result is not None
+    assert result.security_mode == SecurityMode.V2
+    assert len(clients) == 1
+    assert _sent_flags(clients) == [14, 15, 15]
+
+
+async def test_v2_answer_rules_out_classic_fallback() -> None:
+    """An encrypted V2 reply (even when unbound) stops the fallback."""
     credentials = v2_credentials()
     clients: list[Any] = []
     stages: list[ProbeStage] = []
     result = await _detect(
         ENABLED,
         credentials,
-        lambda: ClassicOnlyFirmware(credentials, SHADE_DATA),
+        lambda: SecurityV2Firmware(credentials, SHADE_DATA, bound=False),
         clients,
         stages,
     )
     assert result is None
+    assert ProbeStage.UNBOUND in stages
     assert len(clients) == len(ConnectionProfile)
     assert set(_sent_flags(clients)) == {14}
+
+
+async def test_classic_fallback_is_bounded_to_two_profiles() -> None:
+    """Only two classic shapes are tried after every V2 profile went silent."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    stages: list[ProbeStage] = []
+    assert CLASSIC_FALLBACK_PROFILES == (
+        ConnectionProfile.V2_APP,
+        ConnectionProfile.V4_20,
+    )
+    result = await _detect(
+        ENABLED,
+        credentials,
+        lambda: SilentDeviceInfoFirmware(credentials, SHADE_DATA),
+        clients,
+        stages,
+    )
+    assert result is None
+    assert len(clients) == len(ConnectionProfile) + len(CLASSIC_FALLBACK_PROFILES)
+    assert set(_sent_flags(clients[: len(ConnectionProfile)])) == {14}
+    assert set(_sent_flags(clients[len(ConnectionProfile) :])) == {4}
+    assert ProbeStage.DEVICE_INFO in stages
+    assert ProbeStage.MISSING_SEC_KEY not in stages
+
+
+async def test_descriptor_classic_login_skips_fallback() -> None:
+    """A descriptor-forced classic login already tried every profile once."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    result = await _detect(
+        ENABLED,
+        credentials,
+        lambda: SilentDeviceInfoFirmware(credentials, SHADE_DATA),
+        clients,
+        [],
+        legacy_login=True,
+    )
+    assert result is None
+    assert len(clients) == len(ConnectionProfile)
+    assert set(_sent_flags(clients)) == {4}
 
 
 async def test_classic_answer_proves_the_key_and_stops_fallback() -> None:

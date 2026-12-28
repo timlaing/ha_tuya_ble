@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import copy
 from dataclasses import replace
 from enum import StrEnum
@@ -54,6 +54,15 @@ CLASSIC_CONNECTION_PROFILES: tuple[ConnectionProfile | None, ...] = (
     None,
     ConnectionProfile.V2_APP,
     ConnectionProfile.V2_20,
+)
+# Bounded classic fallback for firmware whose FD50 advertisement announces
+# Security V2 as switched on but only answers the classic login. Tried only
+# after every V2 profile went unanswered; an encrypted DEVICE_INFO reply on V2
+# proves that key was accepted and rules out this fallback. The two shapes are
+# the app-style 00f3 frame used by classic FD50 locks and the default v4 frame.
+CLASSIC_FALLBACK_PROFILES: tuple[ConnectionProfile, ...] = (
+    ConnectionProfile.V2_APP,
+    ConnectionProfile.V4_20,
 )
 _ProbeCleanup = tuple[asyncio.Task[None], BleakClientWithServiceCache | None]
 _pending_probe_cleanup: dict[str, _ProbeCleanup] = {}
@@ -1016,7 +1025,9 @@ async def async_detect_v4_credentials(
     one: an answer proves the device accepted that key. A cloud match alone
     is not verification. Never provision an unbound device, write datapoints
     or accept a profile without authenticated status data. When
-    ``legacy_login`` is set, only the classic channel is tried.
+    ``legacy_login`` is set, only the classic channel is tried. When a
+    V2-only advertisement never answers any V2 profile, two classic frames are
+    tried as a bounded fallback before giving up.
     """
     info = decode_tuya_ble_advertisement(advertisement)
     # The bound state comes from the encrypted DEVICE_INFO reply, not the
@@ -1025,17 +1036,39 @@ async def async_detect_v4_credentials(
         if stages is not None:
             stages.append(ProbeStage.INELIGIBLE)
         return None
-    for mode in security_modes(
+    modes = security_modes(
         info.security_v2,
         info.security_v2_enabled,
         credentials.sec_key,
         legacy_login=legacy_login,
-    ):
+    )
+    for mode in modes:
         verified, answered = await _async_detect_with_login(
             ble_device, advertisement, credentials, expected_dp_ids, mode, stages
         )
         if verified is not None or answered:
             return verified
+    if (
+        modes == [SecurityMode.V2]
+        and credentials.sec_key is not None
+        and is_valid_sec_key(credentials.sec_key)
+    ):
+        # A malformed sec_key is reported at the credentials stage, not worked
+        # around with a different login.
+        _LOGGER.debug(
+            "%s: V2 login went unanswered; trying bounded classic fallback",
+            ble_device.address,
+        )
+        verified, _ = await _async_detect_with_login(
+            ble_device,
+            advertisement,
+            credentials,
+            expected_dp_ids,
+            SecurityMode.CLASSIC,
+            stages,
+            profiles=CLASSIC_FALLBACK_PROFILES,
+        )
+        return verified
     return None
 
 
@@ -1046,6 +1079,8 @@ async def _async_detect_with_login(
     expected_dp_ids: frozenset[int],
     mode: SecurityMode,
     stages: list[ProbeStage] | None,
+    *,
+    profiles: Iterable[ConnectionProfile] = ConnectionProfile,
 ) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
     """Try every profile with one login; report whether the device answered it.
 
@@ -1053,7 +1088,7 @@ async def _async_detect_with_login(
     device-info request, so another login cannot help.
     """
     answered = False
-    for profile in ConnectionProfile:
+    for profile in profiles:
         _LOGGER.debug(
             "%s: Verifying connection profile %s with the %s login",
             ble_device.address,
