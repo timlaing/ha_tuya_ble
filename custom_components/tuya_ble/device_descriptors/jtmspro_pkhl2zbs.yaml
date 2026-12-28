@@ -1,5 +1,3 @@
-# Issue 306 cloud schema only: the BLE handshake has not completed on this
-# model, so there is no report, unlock capture or physical test.
 # DP8 residual_electricity VALUE 0..100, %, status only.
 # DP11 anti_lock_outside BOOL, status only.
 # DP12/16/19/62 unlock_fingerprint/unlock_key/unlock_ble/unlock_phone_remote
@@ -10,14 +8,13 @@
 #   config settings only: the schema list gives no function/status access mode,
 #   and neither is a lock actuator command.
 # DP40 closed_opened ENUM, 3 schema values, status only.
-# DP46 manual_lock BOOL, status only.
-# DP47 lock_motor_state BOOL, status only; no locked polarity is evidenced.
+# DP46 manual_lock BOOL locks; DP47 lock_motor_state BOOL reports the bolt
+#   (on = released, off = locked); DP71 ble_unlock_check RAW unlocks with the
+#   stored cloud check. No open/unlatch action (knob lock).
 # DP18 open_inside BOOL is left unmapped until its polarity is confirmed.
 # DP20 lock_record, DP69 record, DP70 check_code_set, DP71 ble_unlock_check and
 #   DP73 remote_pd_setkey_check RAW payloads carry records, codes or key/check
-#   data: they are marked sensitive for redaction and deliberately unmapped.
-#   No validated unlock command was captured, so no lock or unlock entity is
-#   exposed.
+#   data: they are marked sensitive for redaction.
 # Function-only DPs 1/2/3/54/61 are omitted: their payloads are unknown.
 category: jtmspro
 product_id: pkhl2zbs
@@ -26,7 +23,15 @@ model_name: pkhl2zbs
 manufacturer: KLLOQUE
 sensitive_dp_ids: [20, 69, 70, 71, 73]
 entities:
-  lock: []
+  lock:
+    - dp_id: 47
+      translation_key: lock
+      dp_type: 1
+      manual_lock_dp_id: 46
+      unlock_dp_id: 71
+      handlers:
+        read: lock.state.reported_bolt
+        write: lock.command.manual_lock_or_stored_check_unlock
   binary_sensor:
     - dp_id: 11
       translation_key: anti_lock_outside
