@@ -719,7 +719,7 @@ class TuyaBLEProtocolSendMixin:
         """Send packets over GATT, retrying on transient BLE errors."""
         client = self._client
         if self._operation_lock.locked():
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "%s: Operation already in progress, waiting for it to complete",
                 self.address,
             )

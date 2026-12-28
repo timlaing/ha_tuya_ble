@@ -8,6 +8,7 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -355,9 +356,12 @@ def test_existing_category_default_unchanged() -> None:
 def test_2cpoglg6_descriptor_matches_issue_347_schema() -> None:
     """Only the reported/keyed DPs are mapped; the DP 47 default is gone."""
     device = _device("ms", "2cpoglg6")
-    assert get_mapped_dp_ids("ms", "2cpoglg6") == {8, 21, 31, 33, 60, 61}
+    assert get_mapped_dp_ids("ms", "2cpoglg6") == {8, 12, 21, 31, 33, 60, 61}
     sensor_mappings = sensor.get_mapping_by_device(device)
-    assert {mapping.dp_id for mapping in sensor_mappings} == {8, 21}
+    assert {mapping.dp_id for mapping in sensor_mappings} == {8, 12, 21}
+    fingerprint = next(mapping for mapping in sensor_mappings if mapping.dp_id == 12)
+    assert fingerprint.description.key == "unlock_fingerprint"
+    assert fingerprint.description.entity_category == EntityCategory.DIAGNOSTIC
     alarm = next(mapping for mapping in sensor_mappings if mapping.dp_id == 21)
     assert alarm.description.options == [
         "wrong_finger",
