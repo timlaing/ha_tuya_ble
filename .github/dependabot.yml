@@ -20,6 +20,13 @@ updates:
     labels:
       - dependencies
 
+    # action-refs requires every release-drafter action to share one SHA pin,
+    # so Dependabot must bump the main action and autolabeler together.
+    groups:
+      release-drafter:
+        patterns:
+          - "release-drafter/release-drafter*"
+
   - package-ecosystem: devcontainers
     directory: /
     schedule:
