@@ -1,14 +1,14 @@
 """Issue 306: KLLOQUE fingerprint knob lock descriptor (jtmspro/pkhl2zbs).
 
 Cloud/BLE I/O is stubbed; reports arrive through ``update_from_device``. The
-reporter's cleaned cloud DP list gives the wire types, ranges and enum values,
-but no access modes and no unlock payload: RAW record/key/check DPs must stay
-redacted and unmapped.
+RAW record/key/check DPs stay redacted; DP71 is exposed only as the stored-check
+unlock command.
 """
 
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import base64
 from contextlib import ExitStack
 import logging
 from pathlib import Path
@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -34,31 +35,63 @@ from custom_components.tuya_ble.const import CONF_CATEGORY, CONF_PRODUCT_ID, DOM
 from custom_components.tuya_ble.coordinator import TuyaBLECoordinator
 from custom_components.tuya_ble.device_registry import DeviceRegistry, get_mapped_dp_ids
 from custom_components.tuya_ble.diagnostics import async_get_config_entry_diagnostics
-from custom_components.tuya_ble.entity import get_device_product_info
-from custom_components.tuya_ble.tuya_ble import TuyaBLEDataPointType
+from custom_components.tuya_ble.entity import (
+    get_device_product_info,
+    get_product_info_by_ids,
+)
+from custom_components.tuya_ble.tuya_ble import (
+    TuyaBLEDataPointType,
+    TuyaBLEDeviceCredentials,
+)
 from tests.conftest import (
     EntityDevice,
     FakeBLEManager,
     add_dp,
-    make_credentials,
     make_status_device,
 )
 
 PRODUCT_ID = "pkhl2zbs"
 SENSOR_DPS = (8, 12, 16, 19, 21, 40, 62)
 BINARY_SENSOR_DPS = (11, 22, 46, 47)
-MAPPED_DPS = frozenset({*SENSOR_DPS, *BINARY_SENSOR_DPS, 31, 32})
+MAPPED_DPS = frozenset({*SENSOR_DPS, *BINARY_SENSOR_DPS, 31, 32, 71})
 SECRET_DPS = (20, 69, 70, 71, 73)
 USER_ID_DPS = (12, 16, 19, 62)
 ALARM_OPTIONS = ["wrong_finger", "wrong_password", "low_battery", "power_off"]
+# Synthetic check/command only, never a device credential.
+CHECK = base64.b64encode(
+    b"\x00\x03\xff\xff87654321\x01\x01\x02\x03\x04\x00\x00"
+).decode()
+COMMAND = b"\xff\xff\x00\x0387654321\x01\x01\x02\x03\x04\x00\x01"
 
 
-def _device() -> EntityDevice:
+def _device(check: str | None = None) -> EntityDevice:
     """Build a device double whose writes are recorded instead of sent to BLE."""
-    credentials = make_credentials(category="jtmspro", product_id=PRODUCT_ID)
+    credentials = TuyaBLEDeviceCredentials(
+        uuid="1234567890abcdef",
+        local_key="abcdef",
+        device_id="device123",
+        category="jtmspro",
+        product_id=PRODUCT_ID,
+        device_name="KNOB LOCK",
+        product_model=PRODUCT_ID,
+        product_name="KNOB LOCK",
+        ble_unlock_check=check,
+    )
     device = make_status_device(FakeBLEManager(credentials), device_cls=EntityDevice)
     device.initialize_with_credentials(credentials)
     return device
+
+
+def _lock_entity(hass: HomeAssistant, device: EntityDevice) -> lock.TuyaBLELock:
+    """Build the single lock entity from the shipping descriptor."""
+    (mapping,) = lock.get_mapping_by_device(device)
+    return lock.TuyaBLELock(
+        hass,
+        TuyaBLECoordinator(hass, device),
+        device,
+        get_product_info_by_ids("jtmspro", PRODUCT_ID),
+        mapping,
+    )
 
 
 def _datapoint(device: EntityDevice, dp_id: int) -> Any:
@@ -88,19 +121,26 @@ def test_shipping_descriptor_and_mapped_dps(tmp_path: Path) -> None:
     assert descriptor.manufacturer == "KLLOQUE"
     assert descriptor.sensitive_dp_ids == set(SECRET_DPS)
     assert not descriptor.category_defaults
-    assert descriptor.get("lock") == []
+    assert len(descriptor.get("lock")) == 1
     for entities in descriptor.entities.values():
         for entity in entities:
             assert entity.coefficient == 1
-            assert not entity.handlers
+            for role in entity.handlers:
+                assert callable(entity.resolved_handler(role))
     assert get_mapped_dp_ids("jtmspro", PRODUCT_ID) == MAPPED_DPS
-    assert not MAPPED_DPS & set(SECRET_DPS)
+    assert MAPPED_DPS & set(SECRET_DPS) == {71}
 
 
 def test_platform_mappings_only_cover_evidenced_dps() -> None:
-    """No lock, unlock command, raw record DP or guessed numeric setting is mapped."""
+    """Only the stored-check lock path, status DPs and config settings are mapped."""
     device = _device()
-    assert lock.get_mapping_by_device(device) == []
+    (lock_mapping,) = lock.get_mapping_by_device(device)
+    assert lock_mapping.dp_id == 47
+    assert lock_mapping.dp_type is TuyaBLEDataPointType.DT_BOOL
+    assert lock_mapping.extra == {"manual_lock_dp_id": 46, "unlock_dp_id": 71}
+    assert lock_mapping.getter is not None
+    assert lock_mapping.setter is not None
+    assert lock_mapping.opener is None
     assert button.get_mapping_by_device(device) == []
     assert number.get_mapping_by_device(device) == []
 
@@ -205,6 +245,57 @@ async def test_reported_reads_and_bad_enums_unknown(hass: HomeAssistant) -> None
         assert not device.sent
 
 
+@pytest.mark.parametrize(
+    ("check", "error_key"),
+    [
+        (None, "ble_unlock_check_missing"),
+        ("", "ble_unlock_check_missing"),
+        ("not-base64!", "ble_unlock_check_invalid"),
+    ],
+)
+async def test_unlock_rejects_missing_or_invalid_check(
+    hass: HomeAssistant, check: str | None, error_key: str
+) -> None:
+    """A bad cloud check never creates or writes DP71."""
+    device = _device(check)
+    entity = _lock_entity(hass, device)
+    with pytest.raises(HomeAssistantError) as error:
+        await entity.async_unlock()
+    assert error.value.translation_key == error_key
+    assert not device.sent
+    assert device.datapoints[71] is None
+
+
+async def test_lock_state_and_stored_check_commands(hass: HomeAssistant) -> None:
+    """DP46 locks, the stored-check DP71 command unlocks, DP47 reports the bolt."""
+    device = _device(CHECK)
+    entity = _lock_entity(hass, device)
+    assert entity.supported_features == 0
+    assert entity.is_locked is None
+
+    await entity.async_lock()
+    assert device.sent == [[46]]
+    assert _datapoint(device, 46).value is True
+    assert entity.is_locked is None
+
+    await entity.async_unlock()
+    assert device.sent == [[46], [71]]
+    assert _datapoint(device, 71).dp_type is TuyaBLEDataPointType.DT_RAW
+    assert _datapoint(device, 71).value == COMMAND
+    assert entity.is_locked is None
+
+    add_dp(device, 47, TuyaBLEDataPointType.DT_BOOL, True)
+    assert entity.is_locked is False
+    add_dp(device, 47, TuyaBLEDataPointType.DT_BOOL, False)
+    assert entity.is_locked is True
+    _datapoint(device, 47).set_value_no_notify(True)
+    assert _datapoint(device, 47).value is True
+    assert entity.is_locked is True
+
+    await entity.async_open()
+    assert device.sent == [[46], [71]]
+
+
 async def test_settings_write_only_their_own_dps(hass: HomeAssistant) -> None:
     """Beep volume and reverse lock write their own data points."""
     device = _device()
@@ -248,7 +339,7 @@ async def test_secret_dps_are_redacted_and_not_written(
     product = get_device_product_info(device)
     assert product.sensitive_dp_ids == set(SECRET_DPS)
     device.datapoints.sensitive_ids = product.sensitive_dp_ids
-    assert not lock.get_mapping_by_device(device)
+    assert len(lock.get_mapping_by_device(device)) == 1
     assert not button.get_mapping_by_device(device)
 
     payloads = {dp_id: bytes([dp_id]) * 4 for dp_id in SECRET_DPS}
