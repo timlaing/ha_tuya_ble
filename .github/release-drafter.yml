@@ -86,7 +86,7 @@ autolabeler:
 exclude-contributors:
   - "dependabot[bot]"
 
-change-template: "- $TITLE (#$NUMBER) @$AUTHOR"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS"
 change-title-escapes: '\<*_&'
 no-changes-template: "* No notable changes in this release."
 sort-by: "title"
