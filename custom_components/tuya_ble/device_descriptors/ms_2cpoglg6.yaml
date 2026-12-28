@@ -1,9 +1,10 @@
 # AppLoki N1 fingerprint door handle (#347). The cloud schema and BLE reports
-# map battery to DP 8, the lock alarm to DP 21, beep volume to DP 31 and
-# automatic locking to DP 33. DP 60/61 are the standard passwordless key pair
-# (remote_no_pd_setkey / remote_no_dp_key); DP 61 carries the one-time
-# lock/unlock command, not a bolt report, so the lock state stays unknown.
-# The ms category-default DP 47 command is not used.
+# map battery to DP 8, the fingerprint-unlock record to DP 12, the lock alarm
+# to DP 21, beep volume to DP 31 and automatic locking to DP 33. DP 60/61 are
+# the standard passwordless key pair (remote_no_pd_setkey / remote_no_dp_key);
+# DP 61 carries the one-time lock/unlock command, not a bolt report, so the lock
+# state stays unknown. Open uses the same unlock command. The ms category-default
+# DP 47 command is not used; DP 28 is not in the cloud schema.
 category: ms
 product_id: 2cpoglg6
 device_name: AppLoki N1 Fingerprint Door Handle
@@ -47,4 +48,8 @@ entities:
       device_class: battery
       unit: "%"
       state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 12
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
       entity_category: diagnostic

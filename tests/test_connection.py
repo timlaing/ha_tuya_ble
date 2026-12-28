@@ -869,7 +869,7 @@ async def test_missing_first_packet_logs_info(
     assert records[0].levelno == logging.INFO
 
 
-async def test_locked_log_message() -> None:
+async def test_locked_log_message(caplog: pytest.LogCaptureFixture) -> None:
     """Debug log fires when operation_lock is already held."""
     h = ProtocolHarness()
     h.device._client = h.client  # type: ignore[assignment]
@@ -880,8 +880,16 @@ async def test_locked_log_message() -> None:
     mock_lock.__aexit__ = AsyncMock(return_value=False)
     h.device._operation_lock = mock_lock
 
-    with patch.object(h.device, "_send_packets_locked"):
+    with caplog.at_level(logging.DEBUG), patch.object(h.device, "_send_packets_locked"):
         await h.device._int_send_packet_while_connected([b"\x00"])
+
+    records = [
+        record
+        for record in caplog.records
+        if "Operation already in progress" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.DEBUG
 
 
 # ---------------------------------------------------------------------------
