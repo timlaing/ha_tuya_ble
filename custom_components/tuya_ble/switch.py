@@ -222,10 +222,9 @@ def get_mapping_by_device(device: TuyaBLEDevice) -> list[TuyaBLESwitchMapping]:
             return product_mapping
         if category.mapping is not None:
             return category.mapping
-        return []
-    if device.category not in SMART_PLUG_CATEGORIES:
-        return []
-    return get_energy_plug_mapping(device)
+    if device.category in SMART_PLUG_CATEGORIES:
+        return get_energy_plug_mapping(device)
+    return []
 
 
 # pylint: disable-next=too-many-ancestors

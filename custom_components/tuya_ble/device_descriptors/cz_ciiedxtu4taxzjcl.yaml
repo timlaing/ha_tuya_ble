@@ -1,0 +1,30 @@
+category: cz
+product_id: ciiedxtu4taxzjcl
+entities:
+  switch:
+    - dp_id: 1
+      translation_key: switch
+      icon: mdi:power-socket
+      restore: true
+  number:
+    - dp_id: 9
+      name: Countdown
+      mode: box
+      min_value: 0
+      max_value: 86400
+      step: 1
+      icon: mdi:timer-outline
+      unit: s
+      entity_category: config
+  select:
+    - dp_id: 38
+      name: Power-on state
+      icon: mdi:power-settings
+      entity_category: config
+      restore: true
+      options:
+        - power_off
+        - power_on
+        - last
+device_name: Smart Outlet
+model_name: ciiedxtu4taxzjcl

@@ -309,4 +309,5 @@ reference, including every category this integration does not use, is in
 
 ## Sockets (category_ids `cz`, `pc`, `tdq`)
 
+- **Smart Outlet** (product_id `ciiedxtu4taxzjcl`, non-metering Wi-Fi + BLE plug): outlet switch (DP 1, state restored), countdown timer in seconds (DP 9, 0–86400 s, config) and power-on relay state select (DP 38: `power_off`, `power_on`, `last`, config). DP layout verified from the device's Tuya cloud schema and live BLE reports on hardware.
 - **Smart plug with energy metering** (any product id in these categories): the outlet switch is built from the writable Boolean `switch`/`switch_1` data point the device itself declares in its cloud specification, together with at least one metering data point (`cur_power`, `cur_voltage`, `cur_current` or `add_ele`) that identifies it as a socket. Only the primary switch of a power strip is exposed. No metering entities are created; the metering data points only identify the device as a socket. The last switch state is restored after a restart. From ha-tuya-ble/ha_tuya_ble#365.
