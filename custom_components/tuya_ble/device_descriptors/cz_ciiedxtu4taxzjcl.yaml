@@ -4,6 +4,7 @@ entities:
   switch:
     - dp_id: 1
       translation_key: switch
+      device_class: outlet
       icon: mdi:power-socket
       restore: true
   number:

@@ -93,6 +93,11 @@ def _switch_description(desc: EntityDescriptor) -> SwitchEntityDescription:
         key=desc.translation_key or str(desc.dp_id),
         name=desc.name,
         icon=desc.icon,
+        device_class=(
+            SwitchDeviceClass(desc.device_class)
+            if desc.device_class is not None
+            else None
+        ),
         entity_category=(
             EntityCategory(desc.entity_category)
             if desc.entity_category is not None
