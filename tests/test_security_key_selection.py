@@ -19,6 +19,7 @@ import logging
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
+from bleak.exc import BleakError
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 import pytest
@@ -173,6 +174,30 @@ class ClassicV420Firmware(ClassicOnlyFirmware):
         if code == TuyaBLECode.FUN_SENDER_DEVICE_INFO.value and data == b"\x00\xf3":
             return
         super()._answer(seq_num, code, data, flag)
+
+
+class NotifyFailureFirmware(ClassicOnlyFirmware):
+    """Fail notification setup on the first attempts, then answer classic."""
+
+    def __init__(
+        self,
+        credentials: TuyaBLEDeviceCredentials,
+        report_data: bytes,
+        failures: list[bool],
+    ) -> None:
+        super().__init__(credentials, report_data)
+        self._fail_notify = failures.pop(0)
+
+    async def start_notify(
+        self,
+        gatt_char: str,
+        handler: Callable[[str, bytearray], None],
+        **kwargs: Any,
+    ) -> None:
+        """Refuse to subscribe while the synthetic setup failure is active."""
+        if self._fail_notify:
+            raise BleakError("notify setup failed")
+        await super().start_notify(gatt_char, handler, **kwargs)
 
 
 def _establish(
@@ -497,6 +522,25 @@ async def test_classic_fallback_is_bounded_to_two_profiles() -> None:
     assert set(_sent_flags(clients[len(ConnectionProfile) :])) == {4}
     assert ProbeStage.DEVICE_INFO in stages
     assert ProbeStage.MISSING_SEC_KEY not in stages
+
+
+async def test_classic_fallback_requires_a_sent_v2_request() -> None:
+    """No classic fallback when every V2 attempt fails before sending one."""
+    credentials = v2_credentials()
+    clients: list[Any] = []
+    stages: list[ProbeStage] = []
+    notify_failures = [True] * len(ConnectionProfile) + [False, False]
+    result = await _detect(
+        ENABLED,
+        credentials,
+        lambda: NotifyFailureFirmware(credentials, SHADE_DATA, notify_failures),
+        clients,
+        stages,
+    )
+    assert result is None
+    assert len(clients) == len(ConnectionProfile)
+    assert _sent_flags(clients) == []
+    assert ProbeStage.DEVICE_INFO not in stages
 
 
 async def test_descriptor_classic_login_skips_fallback() -> None:

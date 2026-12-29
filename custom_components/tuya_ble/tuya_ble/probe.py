@@ -1026,8 +1026,9 @@ async def async_detect_v4_credentials(
     is not verification. Never provision an unbound device, write datapoints
     or accept a profile without authenticated status data. When
     ``legacy_login`` is set, only the classic channel is tried. When a
-    V2-only advertisement never answers any V2 profile, two classic frames are
-    tried as a bounded fallback before giving up.
+    V2-only advertisement sent a V2 DEVICE_INFO request on every profile
+    without an answer, two classic frames are tried as a bounded fallback
+    before giving up.
     """
     info = decode_tuya_ble_advertisement(advertisement)
     # The bound state comes from the encrypted DEVICE_INFO reply, not the
@@ -1042,14 +1043,17 @@ async def async_detect_v4_credentials(
         credentials.sec_key,
         legacy_login=legacy_login,
     )
+    sent_v2_request = False
     for mode in modes:
-        verified, answered = await _async_detect_with_login(
+        verified, answered, device_info_sent = await _async_detect_with_login(
             ble_device, advertisement, credentials, expected_dp_ids, mode, stages
         )
+        sent_v2_request = sent_v2_request or device_info_sent
         if verified is not None or answered:
             return verified
     if (
         modes == [SecurityMode.V2]
+        and sent_v2_request
         and credentials.sec_key is not None
         and is_valid_sec_key(credentials.sec_key)
     ):
@@ -1059,7 +1063,7 @@ async def async_detect_v4_credentials(
             "%s: V2 login went unanswered; trying bounded classic fallback",
             ble_device.address,
         )
-        verified, _ = await _async_detect_with_login(
+        verified, _, _ = await _async_detect_with_login(
             ble_device,
             advertisement,
             credentials,
@@ -1081,13 +1085,18 @@ async def _async_detect_with_login(
     stages: list[ProbeStage] | None,
     *,
     profiles: Iterable[ConnectionProfile] = ConnectionProfile,
-) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
-    """Try every profile with one login; report whether the device answered it.
+) -> tuple[TuyaBLEDeviceCredentials | None, bool, bool]:
+    """Try every profile with one login; report answer and request evidence.
 
-    An explicit pair refusal also ends detection: the device decrypted the
-    device-info request, so another login cannot help.
+    Returns the verified credentials (if any), whether the device answered a
+    device-info request, and whether a device-info request was sent at all.
+    ``ProbeStage.DEVICE_INFO`` is recorded only once a link reaches the
+    device-info request, so a connection or notification setup failure never
+    counts as a sent request. An explicit pair refusal also ends detection:
+    the device decrypted the device-info request, so another login cannot help.
     """
     answered = False
+    device_info_sent = False
     for profile in profiles:
         _LOGGER.debug(
             "%s: Verifying connection profile %s with the %s login",
@@ -1111,11 +1120,12 @@ async def _async_detect_with_login(
         if stages is not None:
             stages.extend(attempt_stages)
         if outcome == ProbeOutcome.MATCHED:
-            return candidate, True
+            return candidate, True, True
         if outcome == ProbeOutcome.REJECTED:
-            return None, True
+            return None, True, True
         answered = answered or any(map(_device_answered, attempt_stages))
-    return None, answered
+        device_info_sent = device_info_sent or ProbeStage.DEVICE_INFO in attempt_stages
+    return None, answered, device_info_sent
 
 
 # Stages reached only after an encrypted device-info reply, which proves the
