@@ -1,0 +1,22 @@
+category: dj
+product_id: pcowrdrm
+manufacturer: hygger
+device_name: RGB PRO HG028
+model_name: HG028
+# The DP layout is switch_led=1, work_mode=2 (white/colour/scene/music),
+# bright_value_v2=3 (10-1000), colour_data_v2=5 (dj_v2_color_alg, 12-digit
+# hex h/s/v). Brightness is always DP3; the V field of the colour string is
+# not brightness. No colour-temperature DP is reported. Restate the full
+# light block because a product descriptor replaces the dj category defaults.
+entities:
+  light:
+    - translation_key: switch_led
+      name: Light
+      switch_dp_id: 1
+      color_mode_dp_id: 2
+      brightness_dp_id: 3
+      color_data_dp_id: 5
+      color_temp_dp_id: 0
+      brightness_min: 10
+      brightness_max: 1000
+      brightness_dp_in_color_mode: true
