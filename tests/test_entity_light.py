@@ -234,6 +234,25 @@ async def test_color_mode_color_temp_when_work_mode_reports_white_index(
     assert entity.color_mode == ColorMode.COLOR_TEMP
 
 
+async def test_color_mode_hs_when_white_without_color_temp_dp(
+    hass: HomeAssistant,
+) -> None:
+    """A colour-only light in white work mode stays in its declared HS mode.
+
+    With no colour-temperature DP, the entity declares only HS, so falling
+    through to BRIGHTNESS on a white work mode reports an undeclared mode.
+    """
+    device, coordinator, product = build_context(hass)
+    entity = _make_color_mode_entity(hass, device, coordinator, product)
+    add_dp(device, 2, TuyaBLEDataPointType.DT_ENUM, 0)
+    add_dp(device, 3, TuyaBLEDataPointType.DT_VALUE, 1000)
+    add_dp(device, 5, TuyaBLEDataPointType.DT_STRING, "000000000000")
+    assert entity.supported_color_modes == {ColorMode.HS}
+    assert entity.color_mode == ColorMode.HS
+    assert entity.hs_color == (0.0, 0.0)
+    assert entity.brightness == 255
+
+
 async def test_work_mode_write_rejects_a_mode_outside_the_standard_table(
     hass: HomeAssistant,
 ) -> None:

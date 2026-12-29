@@ -5,8 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        To add a new device, we need its Tuya identifiers. You can find these in the
-        Smart Life / Tuya Smart app under device info, or from the Tuya IoT platform.
+        To add a new device, we need its Tuya identifiers and datapoint (DP) layout.
+
+        - **Tuya category_id** is the short code (for example `sfkzq`, `ggq`, `ms`, `wk`, `szjqr`, `jtmspro`), **not** the app's display name such as "Lock" or "Light". You can find it in the Smart Life / Tuya Smart app under device info, on the Tuya IoT platform, or in the integration's diagnostics (`category`).
+        - **Datapoints** come from the Tuya cloud `local_strategy` / `dpStatusRelationDTOS` (DP ID, code, type and range). The easiest way to provide them is to download diagnostics from Home Assistant — see the steps below.
+        - Never paste local keys, tokens or other secrets. Diagnostics redacts them automatically.
 
   - type: input
     id: device-name
@@ -38,7 +41,7 @@ body:
     id: category-id
     attributes:
       label: Tuya category_id
-      description: The device category (e.g. sfkzq, ggq, ms, wk, szjqr)
+      description: The short category code (e.g. sfkzq, ggq, ms, wk, szjqr, jtmspro), not a display name like "Lock" or "Light"
       placeholder: "e.g. sfkzq"
     validations:
       required: true
@@ -55,13 +58,58 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: "e.g. 2026.12.2"
+    validations:
+      required: false
+
+  - type: input
+    id: integration-version
+    attributes:
+      label: Integration version
+      placeholder: "e.g. 2.17.0"
+    validations:
+      required: false
+
+  - type: input
+    id: bluetooth-adapter
+    attributes:
+      label: Bluetooth adapter / proxy
+      description: Built-in Bluetooth, USB dongle, or Bluetooth proxy (e.g. ESPHome)
+      placeholder: "e.g. ESPHome Bluetooth Proxy (ESP32)"
+    validations:
+      required: false
+
+  - type: markdown
+    attributes:
+      value: |
+        ### Diagnostics (recommended — includes the category and DP mapping)
+
+        1. In Home Assistant, go to **Settings → Devices & services → Tuya BLE**.
+        2. Open the config entry for this device, then use **⋮ → Download diagnostics**.
+        3. Attach the downloaded JSON file to this issue (drag and drop into the comment box), ideally after an unlock or other device event so `live` datapoints are included.
+        4. All credentials and secrets are redacted by the integration.
+
+        If the JSON has no `cloud_schema.local_strategy` and no `live` datapoints, also capture a debug log:
+
+        ```yaml
+        logger:
+          default: warning
+          logs:
+            custom_components.tuya_ble: debug
+        ```
+
+        Add this to `configuration.yaml`, restart Home Assistant, trigger the device once (for example an unlock), then use **Settings → System → Logs → Download full log** and attach it here. Keys and tokens are never logged; please trim unrelated entries.
+
   - type: textarea
     id: datapoints
     attributes:
       label: Datapoint list (if available)
       description: |
-        If you can retrieve the device's data points from the Tuya cloud or app,
-        paste them here. Include the dp_id, code/name, type, and value range.
+        Paste the cloud `local_strategy` / `dpStatusRelationDTOS` entries or the `cloud_schema` section of diagnostics, or list the DPs you know. Include dp_id, code/name, type, and value range. If you attach diagnostics, you can leave this blank.
       placeholder: |
         dp_id: 1, code: switch_1, type: bool
         dp_id: 11, code: battery_state, type: enum (0=low, 1=normal, 2=high)
@@ -74,6 +122,6 @@ body:
     id: additional
     attributes:
       label: Additional context
-      description: Photos, links to the product page, or anything else that helps
+      description: Photos, links to the product page, whether Smart Life / Tuya Smart still controls the device over Bluetooth, or anything else that helps
     validations:
       required: false
