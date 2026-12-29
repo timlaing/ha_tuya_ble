@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-29
+
 ### Added
 
 - **Smart Ceiling Light 2 (`dd` / `oy3fp6n7`, #354)**: on/off (DP 1), internal `work_mode` (DP 2), brightness (DP 3, 10–1000) and colour temperature (DP 4, 0–1000) from the diagnostics cloud schema, replacing the `dd` category's 0–100 colour-temperature default that produced out-of-range writes; colour data (DP 5, `dj_v2_color_alg`) keeps brightness on DP 3 in colour mode. Countdown (DP 7) is not exposed. Thanks to @volosankops5-cmd and @volosanko96-web for the report and diagnostics.
+- **Smart Outlet (`cz` / `ciiedxtu4taxzjcl`, #385)**: outlet switch (DP 1), countdown timer in seconds (DP 9, 0–86400) and power-on relay state select (DP 38: `power_off`, `power_on`, `last`), with the generic energy-metering socket fallback preserved for unregistered `cz` products. Thanks to @alex00dor.
+- **KLLOQUE fingerprint knob lock (`jtmspro` / `pkhl2zbs`, #306)**: lock entity mapping DP 47 bolt state, DP 46 manual lock command and the stored cloud `ble_unlock_check` (DP 71) for unlocking; no open/unlatch action is exposed.
+- **AppLoki N1 fingerprint-unlock record (`ms` / `2cpoglg6`, #347)**: diagnostic `unlock_fingerprint` sensor (DP 12), with Open clarified as sending the same DP 61 unlock command.
+- **hygger RGB PRO HG028 aquarium light (`dj` / `pcowrdrm`, #383)**: on/off (DP 1), internal `work_mode` (DP 2), brightness (DP 3, 10–1000) and colour data (DP 5, `dj_v2_color_alg` 12-digit hex), with no colour-temperature DP.
 
 ### Fixed
 
+- **Colour-only lights stay in HS mode (#387)**: `TuyaBLELight.color_mode` returns `ColorMode.HS` when colour data exists without a colour-temperature DP, instead of falling through to the undeclared `ColorMode.BRIGHTNESS`.
 - **Bounded classic login fallback on FD50**: when an advertisement announces Security V2 as switched on and a V2 device-info request goes unanswered, setup now tries the classic login on two bounded frames (`v2_app`, `v4_20`) and saves the verified login. Firmware that answered a V2 device-info request, explicitly refused pairing, or never wrote a V2 device-info request does not fall back. This removes the need for a product-ID list for classic firmware that overstates its Security V2 state.
 
 ## [2.17.0] - 2026-12-24
