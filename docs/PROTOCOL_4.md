@@ -320,9 +320,10 @@ advertisement allows, in this order:
 The next login is tried only when the device answered no device-info request
 on the previous one. A reply proves the device accepted that key, so a later
 failure (for example an unbound device) never leads to another login. When the
-advertisement announces Security V2 as on and every V2 profile stays silent, a
-bounded classic fallback tries `v2_app` and then `v4_20` with the classic login
-key; any encrypted device-info reply on V2 rules out that fallback. This avoids
+advertisement announces Security V2 as on and a V2 device-info request goes
+unanswered, a bounded classic fallback tries `v2_app` and then `v4_20` with the
+classic login key; any encrypted device-info reply on V2 rules out that
+fallback, and a failed device-info write does not trigger it. This avoids
 maintaining a product list for firmware whose advertisement overstates its
 Security V2 state, while keeping the wrong-key attempts on genuine V2 hardware
 to two extra frames. A login is saved only after the same authenticated status
@@ -399,10 +400,11 @@ followed by the usual `Received DP` line for each datapoint.
 - Security V2 provisioning flags 11 and 12, and the flag-16 anomaly unbind.
   They need the device's factory `auth_key`, which the cloud does not provide.
 - Any other security mode. A profile does not invent missing credentials.
-  When a valid `sec_key` is available, the classic login is not tried first on
-  firmware announcing Security V2 as on; it is only the bounded fallback above
-  after all V2 profiles went unanswered. Without a `sec_key`, the classic login
-  is the only one tried, and a silent V2 device is reported as missing its key.
+  With a valid `sec_key`, firmware announcing Security V2 as on uses the V2
+  login first; classic login is attempted only as the bounded fallback above
+  after an unanswered V2 device-info request. Without a `sec_key`, classic
+  login is the only one tried, and a silent V2 device is reported as missing
+  its key.
 
 ## Control writes
 

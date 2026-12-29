@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
-- **Bounded classic login fallback on FD50**: when an advertisement announces Security V2 as switched on but no V2 profile receives an encrypted device-info reply, setup now tries the classic login on two bounded frames (`v2_app`, `v4_20`) and saves the verified login. Firmware that answered a V2 device-info request never falls back. This removes the need for a product-ID list for classic firmware that overstates its Security V2 state.
+- **Bounded classic login fallback on FD50**: when an advertisement announces Security V2 as switched on and a V2 device-info request goes unanswered, setup now tries the classic login on two bounded frames (`v2_app`, `v4_20`) and saves the verified login. Firmware that answered a V2 device-info request, explicitly refused pairing, or never wrote a V2 device-info request does not fall back. This removes the need for a product-ID list for classic firmware that overstates its Security V2 state.
 
 ## [2.17.0] - 2026-12-24
 
