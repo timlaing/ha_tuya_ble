@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
 import logging
@@ -55,8 +55,26 @@ CLASSIC_CONNECTION_PROFILES: tuple[ConnectionProfile | None, ...] = (
     ConnectionProfile.V2_APP,
     ConnectionProfile.V2_20,
 )
+# Bounded classic fallback for firmware whose FD50 advertisement announces
+# Security V2 as switched on but only answers the classic login. Tried only
+# when at least one V2 DEVICE_INFO request was written and no V2 profile
+# answered it; an encrypted DEVICE_INFO reply on V2 proves that key was
+# accepted and rules out this fallback. The two shapes are the app-style
+# 00f3 frame used by classic FD50 locks and the default v4 frame.
+CLASSIC_FALLBACK_PROFILES: tuple[ConnectionProfile, ...] = (
+    ConnectionProfile.V2_APP,
+    ConnectionProfile.V4_20,
+)
 _ProbeCleanup = tuple[asyncio.Task[None], BleakClientWithServiceCache | None]
 _pending_probe_cleanup: dict[str, _ProbeCleanup] = {}
+
+
+@dataclass
+class _ProbeEvidence:
+    """Factual send and receive evidence collected during one probe."""
+
+    device_info_sent: bool = False
+    device_info_answered: bool = False
 
 
 def _consume_cleanup_result(address: str, task: asyncio.Task[None]) -> None:
@@ -423,6 +441,11 @@ class _ProbeDevice(TuyaBLEDevice):
         self._owned_client: BleakClientWithServiceCache | None = None
         # The last handshake stage reached, logged with the probe outcome.
         self.stage = ProbeStage.CONNECT
+        # Completed writes and encrypted replies, tracked independently of
+        # the stage and of cleanup replacing the probe outcome.
+        self.device_info_sent = False
+        self.device_info_answered = False
+        self._sending_device_info = False
 
     def _capture_client(self, client: BleakClientWithServiceCache) -> None:
         """Keep a constructor-created client even if connect never returns it."""
@@ -577,6 +600,11 @@ class _ProbeDevice(TuyaBLEDevice):
             probe_connect_gate.probe_done()
         return client if client and client.is_connected else None
 
+    def _handle_device_info_response(self, data: bytes) -> None:
+        """Record a valid encrypted DEVICE_INFO reply as answer evidence."""
+        super()._handle_device_info_response(data)
+        self.device_info_answered = True
+
     async def _send_packet_while_connected(
         self, code: TuyaBLECode, data: bytes, response_to: int, wait_for_response: bool
     ) -> bool:
@@ -587,9 +615,13 @@ class _ProbeDevice(TuyaBLEDevice):
             TuyaBLECode.FUN_SENDER_DEVICE_STATUS,
         }:
             raise TuyaBLEDeviceError(0)
-        return await super()._send_packet_while_connected(
-            code, data, response_to, wait_for_response
-        )
+        self._sending_device_info = code == TuyaBLECode.FUN_SENDER_DEVICE_INFO
+        try:
+            return await super()._send_packet_while_connected(
+                code, data, response_to, wait_for_response
+            )
+        finally:
+            self._sending_device_info = False
 
     async def _int_send_packet_while_connected(self, packets: list[bytes]) -> None:
         """Write without normal resend/error logging of transport exceptions."""
@@ -598,6 +630,8 @@ class _ProbeDevice(TuyaBLEDevice):
             raise TuyaBLEDeviceError(0)
         for packet in packets:
             await client.write_gatt_char(self._write_char, packet, False)
+        if self._sending_device_info:
+            self.device_info_sent = True
 
     # Explicit early returns keep every unsafe stage from advancing to PAIR.
     # pylint: disable=too-many-return-statements
@@ -690,11 +724,13 @@ async def async_probe_authenticated_status(
     stages: list[ProbeStage] | None = None,
     *,
     forced_security_mode: SecurityMode | None = None,
+    evidence: _ProbeEvidence | None = None,
 ) -> ProbeOutcome:
     """Match only after encrypted device-info, session confirmation and expected DPs.
 
     Timeouts and silent disconnects are retryable with a fresh connection
-    and ephemeral credentials. Append the failed stage to ``stages`` when given.
+    and ephemeral credentials. Append the failed stage to ``stages`` when given,
+    and record completed writes and encrypted replies on ``evidence`` when given.
     ``forced_security_mode`` is the descriptor's login channel for classic
     products whose firmware uses the SecKey login on the classic transport.
     """
@@ -712,7 +748,12 @@ async def async_probe_authenticated_status(
             forced.security_mode = SecurityMode.V2
             credentials = forced
     outcome, stage = await _async_probe(
-        ble_device, advertisement, credentials, pairing_uuid, expected_dp_ids
+        ble_device,
+        advertisement,
+        credentials,
+        pairing_uuid,
+        expected_dp_ids,
+        evidence=evidence,
     )
     if stages is not None and outcome != ProbeOutcome.MATCHED:
         stages.append(_explain_stage(stage, advertisement, credentials))
@@ -750,6 +791,7 @@ async def _async_probe(
     credentials: TuyaBLEDeviceCredentials,
     pairing_uuid: str,
     expected_dp_ids: frozenset[int],
+    evidence: _ProbeEvidence | None = None,
 ) -> tuple[ProbeOutcome, ProbeStage]:
     """Run one probe and return its outcome with the stage it reached."""
     probe_credentials = _probe_credentials(advertisement, credentials, expected_dp_ids)
@@ -767,8 +809,7 @@ async def _async_probe(
         _LOGGER.debug("Previous BLE probe cleanup has not confirmed disconnection")
         return ProbeOutcome.RETRYABLE, ProbeStage.CONNECT
 
-    loop = asyncio.get_running_loop()
-    received = loop.create_future()
+    received = asyncio.get_running_loop().create_future()
     status_requested = False
 
     def on_datapoints(updates: list[TuyaBLEDataPoint]) -> None:
@@ -811,6 +852,9 @@ async def _async_probe(
         unregister()
         _release_probe_future(received)
         outcome = await _async_close_probe(device, outcome)
+    if evidence is not None:
+        evidence.device_info_sent = device.device_info_sent
+        evidence.device_info_answered = device.device_info_answered
     if outcome == ProbeOutcome.MATCHED and device.status_refused:
         outcome = ProbeOutcome.INCONCLUSIVE
     _log_probe_outcome(device, advertisement, outcome)
@@ -1016,7 +1060,10 @@ async def async_detect_v4_credentials(
     one: an answer proves the device accepted that key. A cloud match alone
     is not verification. Never provision an unbound device, write datapoints
     or accept a profile without authenticated status data. When
-    ``legacy_login`` is set, only the classic channel is tried.
+    ``legacy_login`` is set, only the classic channel is tried. When a
+    V2-only advertisement wrote a V2 DEVICE_INFO request on at least one
+    profile without any profile answering, two classic frames are tried as a
+    bounded fallback before giving up.
     """
     info = decode_tuya_ble_advertisement(advertisement)
     # The bound state comes from the encrypted DEVICE_INFO reply, not the
@@ -1025,17 +1072,42 @@ async def async_detect_v4_credentials(
         if stages is not None:
             stages.append(ProbeStage.INELIGIBLE)
         return None
-    for mode in security_modes(
+    modes = security_modes(
         info.security_v2,
         info.security_v2_enabled,
         credentials.sec_key,
         legacy_login=legacy_login,
-    ):
-        verified, answered = await _async_detect_with_login(
+    )
+    sent_v2_request = False
+    for mode in modes:
+        verified, answered, device_info_sent = await _async_detect_with_login(
             ble_device, advertisement, credentials, expected_dp_ids, mode, stages
         )
+        sent_v2_request = sent_v2_request or device_info_sent
         if verified is not None or answered:
             return verified
+    if (
+        modes == [SecurityMode.V2]
+        and sent_v2_request
+        and credentials.sec_key is not None
+        and is_valid_sec_key(credentials.sec_key)
+    ):
+        # A malformed sec_key is reported at the credentials stage, not worked
+        # around with a different login.
+        _LOGGER.debug(
+            "%s: V2 login went unanswered; trying bounded classic fallback",
+            ble_device.address,
+        )
+        verified, _, _ = await _async_detect_with_login(
+            ble_device,
+            advertisement,
+            credentials,
+            expected_dp_ids,
+            SecurityMode.CLASSIC,
+            stages,
+            profiles=CLASSIC_FALLBACK_PROFILES,
+        )
+        return verified
     return None
 
 
@@ -1046,14 +1118,23 @@ async def _async_detect_with_login(
     expected_dp_ids: frozenset[int],
     mode: SecurityMode,
     stages: list[ProbeStage] | None,
-) -> tuple[TuyaBLEDeviceCredentials | None, bool]:
-    """Try every profile with one login; report whether the device answered it.
+    *,
+    profiles: Iterable[ConnectionProfile] = ConnectionProfile,
+) -> tuple[TuyaBLEDeviceCredentials | None, bool, bool]:
+    """Try every profile with one login; report answer and request evidence.
 
+    Returns the verified credentials (if any), whether the device answered a
+    device-info request, and whether a device-info request was written at all.
+    Evidence comes from completed writes and encrypted replies rather than the
+    handshake stage: a link can reach the device-info stage before its write
+    fails, and a reply can arrive during cleanup after the stage was recorded.
     An explicit pair refusal also ends detection: the device decrypted the
-    device-info request, so another login cannot help.
+    device-info request, so another login cannot help (cleanup may replace the
+    outcome, so the recorded stage decides).
     """
     answered = False
-    for profile in ConnectionProfile:
+    device_info_sent = False
+    for profile in profiles:
         _LOGGER.debug(
             "%s: Verifying connection profile %s with the %s login",
             ble_device.address,
@@ -1065,6 +1146,7 @@ async def _async_detect_with_login(
         candidate.connection_profile = profile
         candidate.security_mode = mode
         attempt_stages: list[ProbeStage] = []
+        evidence = _ProbeEvidence()
         outcome = await async_probe_authenticated_status(
             ble_device,
             advertisement,
@@ -1072,15 +1154,23 @@ async def _async_detect_with_login(
             credentials.uuid,
             expected_dp_ids,
             attempt_stages,
+            evidence=evidence,
         )
         if stages is not None:
             stages.extend(attempt_stages)
         if outcome == ProbeOutcome.MATCHED:
-            return candidate, True
-        if outcome == ProbeOutcome.REJECTED:
-            return None, True
-        answered = answered or any(map(_device_answered, attempt_stages))
-    return None, answered
+            return candidate, True, True
+        if outcome == ProbeOutcome.REJECTED or (
+            ProbeStage.PAIR_REJECTED in attempt_stages
+        ):
+            return None, True, True
+        answered = (
+            answered
+            or evidence.device_info_answered
+            or any(map(_device_answered, attempt_stages))
+        )
+        device_info_sent = device_info_sent or evidence.device_info_sent
+    return None, answered, device_info_sent
 
 
 # Stages reached only after an encrypted device-info reply, which proves the

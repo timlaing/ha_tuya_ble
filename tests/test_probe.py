@@ -1312,6 +1312,7 @@ async def test_probe_forced_v2_applies_mode_to_a_copy(
         candidate: Any,
         _uuid: str,
         _expected: frozenset[int],
+        **_kwargs: Any,
     ) -> tuple[ProbeOutcome, ProbeStage]:
         seen.append(candidate)
         return ProbeOutcome.INCONCLUSIVE, ProbeStage.DEVICE_INFO

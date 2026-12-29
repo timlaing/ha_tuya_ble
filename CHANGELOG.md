@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning].
 
 - **Smart Ceiling Light 2 (`dd` / `oy3fp6n7`, #354)**: on/off (DP 1), internal `work_mode` (DP 2), brightness (DP 3, 10–1000) and colour temperature (DP 4, 0–1000) from the diagnostics cloud schema, replacing the `dd` category's 0–100 colour-temperature default that produced out-of-range writes; colour data (DP 5, `dj_v2_color_alg`) keeps brightness on DP 3 in colour mode. Countdown (DP 7) is not exposed. Thanks to @volosankops5-cmd and @volosanko96-web for the report and diagnostics.
 
+### Fixed
+
+- **Bounded classic login fallback on FD50**: when an advertisement announces Security V2 as switched on and a V2 device-info request goes unanswered, setup now tries the classic login on two bounded frames (`v2_app`, `v4_20`) and saves the verified login. Firmware that answered a V2 device-info request, explicitly refused pairing, or never wrote a V2 device-info request does not fall back. This removes the need for a product-ID list for classic firmware that overstates its Security V2 state.
+
 ## [2.17.0] - 2026-12-24
 
 ### Added
