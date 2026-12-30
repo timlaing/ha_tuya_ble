@@ -25,7 +25,6 @@ entities:
   binary_sensor:
     - dp_id: 12
       translation_key: fault_code
-      name: Motor fault
       device_class: problem
       entity_category: diagnostic
       dp_type: 5

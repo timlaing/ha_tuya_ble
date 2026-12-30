@@ -61,6 +61,8 @@ def test_registry_resolves_am20() -> None:
 
     fault = descriptor.get("binary_sensor")[0]
     assert fault.dp_id == 12
+    assert fault.translation_key == "fault_code"
+    assert fault.name is None
     assert fault.dp_type == 5
     assert fault.device_class == "problem"
     assert fault.entity_category == "diagnostic"
