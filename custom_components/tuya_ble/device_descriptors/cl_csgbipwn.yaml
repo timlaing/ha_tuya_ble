@@ -1,0 +1,30 @@
+category: cl
+product_id: csgbipwn
+device_name: A-OK AM20 Plantation Shutter Motor
+model_name: AM20
+manufacturer: A-OK
+entities:
+  cover:
+    - translation_key: ble_blind_controller
+      legacy_keys: [ble_cover]
+      name: Shutter
+      device_class: shade
+      state_dp_id: 1
+      dp_type: 4 # ENUM: open, stop, close, continue.
+      position_set_dp_id: 2
+      position_dp_id: 3 # 100 = closed; the cover platform inverts both positions.
+  select:
+    - dp_id: 5
+      translation_key: cover_motor_direction
+      icon: mdi:swap-vertical
+      entity_category: config
+      dp_type: 4
+      options:
+        - forward
+        - back
+  binary_sensor:
+    - dp_id: 12
+      translation_key: fault_code
+      device_class: problem
+      entity_category: diagnostic
+      dp_type: 5
