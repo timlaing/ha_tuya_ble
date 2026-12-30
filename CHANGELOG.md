@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-30
+
 ### Added
 
 - **A-OK AM20 Plantation Shutter Motor (`cl` / `csgbipwn`, #389)**: cover with open/close/stop and target/current position (DPs 1–3, ENUM state report, 100 = closed), motor direction select (DP 5, `forward`/`back`) and motor fault binary sensor (DP 12, bitmap). Limit/border DP 105 is not exposed because its declared enum range omits values some firmware reports. Thanks to @mcastrigno for the report.
