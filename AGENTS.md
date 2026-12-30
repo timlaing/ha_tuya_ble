@@ -41,6 +41,13 @@ Set up with `python3 -m venv .venv && . .venv/bin/activate && pip install -r req
 - SonarCloud: project key `timlaing_ha_tuya_ble`; scan gated on the coverage artifact and `SONAR_TOKEN`. Recurring rules: S3516/S3776 (split long functions), S8508 (`dict.fromkeys` with mutable values), S1172 (unused params), S5778 (exception test). Prefer code fixes over suppression. Local Sonar IDE MCP may be unavailable; `.github/instructions/sonarqube_mcp.instructions.md` covers its setup.
 - Before pushing, run prek and local Sonar analysis when the MCP tools are available.
 
+## Issue labels
+
+- Remove `needs-triage` as soon as any work occurs on an issue, including replying to ask for more information.
+- When replying to ask the reporter for diagnostics, logs, or other missing details, add `more-info-needed`.
+- Remove `more-info-needed` when the reporter supplies the requested information or when implementation work starts (e.g. a PR is opened or a fix/descriptor is being implemented).
+- Thank the reporter by name before asking for guidance or information (see `.opencode/private-instructions.md`).
+
 ## Architecture
 
 ```
