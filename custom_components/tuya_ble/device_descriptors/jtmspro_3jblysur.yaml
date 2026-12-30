@@ -1,0 +1,15 @@
+# The classic login is used even when the cloud returns a sec_key; the FD50
+# handshake profile follows the advertisement.
+category: jtmspro
+product_id: 3jblysur
+device_name: K10plus-lock
+model_name: K10-0-6
+security_mode: classic
+entities:
+  sensor:
+    - dp_id: 8
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
