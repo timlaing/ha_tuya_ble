@@ -17,6 +17,7 @@ import pytest
 from custom_components.tuya_ble import binary_sensor, cover, select
 from custom_components.tuya_ble.device_registry import get_mapped_dp_ids, get_registry
 from custom_components.tuya_ble.devices import TuyaBLECoordinator, TuyaBLEProductInfo
+from custom_components.tuya_ble.entity import get_device_product_info
 from custom_components.tuya_ble.tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
 from tests.conftest import add_dp, build_context, make_credentials
 
@@ -27,11 +28,11 @@ def _context(
     hass: HomeAssistant,
 ) -> tuple[TuyaBLEDevice, TuyaBLECoordinator, TuyaBLEProductInfo]:
     """Build a device that the registry resolves to the AM20."""
-    device, coordinator, product = build_context(hass)
+    device, coordinator, _ = build_context(hass)
     device.initialize_with_credentials(
         make_credentials(category="cl", product_id=PRODUCT_ID)
     )
-    return device, coordinator, product
+    return device, coordinator, get_device_product_info(device)
 
 
 def test_registry_resolves_am20() -> None:
