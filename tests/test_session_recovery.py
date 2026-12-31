@@ -253,3 +253,76 @@ async def test_stop_notifies_listeners_once_and_ignores_the_late_callback() -> N
     assert dev._client is None
     assert not client.is_connected
     assert client.stopped == [CHARACTERISTIC_NOTIFY]
+
+
+@pytest.mark.parametrize("idle_disconnect_delay", [None, 60.0])
+async def test_dropped_client_is_closed_before_the_next_connection(
+    idle_disconnect_delay: float | None,
+) -> None:
+    """A link dropped by the device is closed before a new one is opened."""
+    dev = _device()
+    dev._idle_disconnect_delay = idle_disconnect_delay
+    clients = [FakeBleakClient(), FakeBleakClient()]
+    events: list[str] = []
+    callbacks: list[Any] = []
+    login_key = dev._login_key
+    assert login_key is not None
+    original_send = dev._int_send_packet_while_connected
+
+    def record_disconnect(index: int) -> None:
+        original_disconnect = clients[index].disconnect
+
+        async def disconnect() -> None:
+            events.append(f"disconnect {index}")
+            await original_disconnect()
+
+        clients[index].disconnect = disconnect  # type: ignore[method-assign]
+
+    for index in range(len(clients)):
+        record_disconnect(index)
+
+    async def establish(*args: Any, **_kwargs: Any) -> FakeBleakClient:
+        index = len(callbacks)
+        events.append(f"connect {index}")
+        callbacks.append(args[3])
+        return clients[index]
+
+    async def send(packets: list[bytes]) -> None:
+        keys = {4: login_key, 5: dev._session_key or bytes(16)}
+        seq_num, _, code, _, flag = decode_frame(keys, packets)
+        command = TuyaBLECode(code)
+        client = cast(Any, dev._client)
+        await original_send(packets)
+        payload = (
+            device_info_data()
+            if command is TuyaBLECode.FUN_SENDER_DEVICE_INFO
+            else b"\x00"
+        )
+        response = encrypt_payload(keys[flag], flag, 1, seq_num, command, payload)
+        for part in fragment(response, 3):
+            client.notify_handler(CHARACTERISTIC_NOTIFY, bytearray(part))
+
+    with (
+        patch(ESTABLISH, side_effect=establish),
+        patch.object(dev, "_int_send_packet_while_connected", side_effect=send),
+    ):
+        try:
+            await dev.update()
+            assert dev._is_ready()
+
+            callbacks[0](clients[0])
+            if dev.keep_connection:
+                reconnect = dev._reconnect_task
+                assert reconnect is not None
+                await asyncio.wait_for(reconnect, 1)
+            else:
+                await dev.update()
+            assert cast(object, dev._client) is clients[1]
+            assert dev._is_ready()
+
+            # A repeated callback from the closed link leaves the new one alone.
+            callbacks[0](clients[0])
+            assert dev._is_ready()
+            assert events == ["connect 0", "disconnect 0", "connect 1"]
+        finally:
+            await dev.stop()

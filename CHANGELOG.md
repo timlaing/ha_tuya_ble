@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Fixed
+
+- **Dropped connections are closed**: when the device or the radio drops the link, the old Bluetooth client is now disconnected before the next connection. On BlueZ it otherwise kept its notification subscription, so every later packet arrived twice, the handshake failed with `Missing packet (number 0) in notifications`, and the device stayed unavailable until Home Assistant was restarted.
+
 ## [2.19.0] - 2026-12-30
 
 ### Added
