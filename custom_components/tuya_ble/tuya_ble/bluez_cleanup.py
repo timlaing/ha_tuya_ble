@@ -24,6 +24,7 @@ class _BlueZSource:
     bus: MessageBus | None = field(init=False)
     path: str | None = field(init=False)
     confirmed: bool = field(init=False, default=False)
+    link_dropped: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         """Preserve session provenance before native teardown clears its references."""
@@ -75,6 +76,12 @@ class _BlueZSource:
 
     async def async_disconnect(self) -> bool:
         """Use the captured live session once; recover only an unconfirmed dead one."""
+        if self.link_dropped:
+            # Another client may already have reopened the shared device link.
+            # Close only the old client's private bus and subscription.
+            if self.bus is not None:
+                self._retire_backend()
+            return True
         if self.confirmed:
             self._retire_backend()
             return True

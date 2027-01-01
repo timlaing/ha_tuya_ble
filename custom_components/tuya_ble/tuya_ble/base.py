@@ -610,6 +610,20 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
             )
             self._schedule_reconnect()
 
+    def _link_dropped(self, client: BleakClientWithServiceCache) -> None:
+        """Handle a disconnect reported by the backend and close its client.
+
+        On BlueZ, bleak keeps the D-Bus connection of a dropped client open
+        until disconnect() is called (bleak issue 2065). BlueZ then still has
+        its notification subscription and delivers each later packet once more.
+        """
+        dropped = self._client is client and not self._expected_disconnect
+        self._disconnected(client)
+        if dropped:
+            self._connection_cleanup.schedule_discard(
+                client, _DISCARDED_CLIENT_CLEANUP_TIMEOUT, link_dropped=True
+            )
+
     async def _execute_disconnect(self) -> None:
         """Execute disconnection."""
         self._expected_disconnect = True
@@ -899,7 +913,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
                         _OneShotConnectClient,
                         self._ble_device,
                         self.address,
-                        self._disconnected,
+                        self._link_dropped,
                         use_services_cache=True,
                         ble_device_callback=lambda: self._ble_device,
                         max_attempts=1,

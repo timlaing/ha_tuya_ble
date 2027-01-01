@@ -23,6 +23,7 @@ from custom_components.tuya_ble.tuya_ble.bluez_cleanup import (
     _ConnectionState,
 )
 from custom_components.tuya_ble.tuya_ble.connection_cleanup import _ConnectionCleanup
+from tests.conftest import make_device
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 PATH = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"
@@ -103,6 +104,39 @@ async def make_native_client() -> tuple[
     assert backend.is_connected
     bus.connected = False
     return client, backend, bus, manager
+
+
+@pytest.mark.parametrize("bus_state", ["live", "dead", "already_closed"])
+async def test_native_drop_closes_only_the_old_clients_bus(bus_state: str) -> None:
+    """A backend-reported drop never sends a device-wide disconnect."""
+    client, backend, bus, manager = await make_native_client()
+    bus.connected = bus_state == "live"
+    if bus_state == "already_closed":
+        bus.disconnect()
+        backend._bus = None
+    bus.calls.clear()
+    device = make_device()
+    device._client = client
+    backend.set_disconnected_callback(lambda: device._link_dropped(client))
+    manager._parse_msg(
+        Message(
+            message_type=MessageType.SIGNAL,
+            path=PATH,
+            interface=defs.PROPERTIES_INTERFACE,
+            member="PropertiesChanged",
+            signature="sa{sv}as",
+            body=[defs.DEVICE_INTERFACE, {"Connected": Variant("b", False)}, []],
+        )
+    )
+
+    assert device._client is None
+    assert client in device._pending_client_cleanup
+    with patch("dbus_fast.aio.MessageBus") as create:
+        assert await device._cleanup_discarded_clients()
+    create.assert_not_called()
+    assert not bus.calls
+    assert bus.closed == 1
+    assert backend._bus is None
 
 
 @pytest.mark.parametrize("watcher_ran", [False, True])
