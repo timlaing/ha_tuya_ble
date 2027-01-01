@@ -180,7 +180,11 @@ class _ConnectionCleanup:
                 self._release_pending(client)
 
     def schedule_discard(
-        self, client: BleakClientWithServiceCache, cleanup_duration: float
+        self,
+        client: BleakClientWithServiceCache,
+        cleanup_duration: float,
+        *,
+        link_dropped: bool = False,
     ) -> asyncio.Task[None] | None:
         """Hold the ownership barrier now and start closing an unused link.
 
@@ -191,6 +195,8 @@ class _ConnectionCleanup:
         self.discarded.add(client)
         self.pending.add(client)
         self.capture_source(client)
+        if link_dropped and (native := self._native_sources.get(client)) is not None:
+            native.link_dropped = True
         self._publish()
 
         task = self.tasks.get(client)

@@ -621,7 +621,7 @@ class TuyaBLEDevice(TuyaBLEProtocol, TuyaBLEConnectionProfile):
         self._disconnected(client)
         if dropped:
             self._connection_cleanup.schedule_discard(
-                client, _DISCARDED_CLIENT_CLEANUP_TIMEOUT
+                client, _DISCARDED_CLIENT_CLEANUP_TIMEOUT, link_dropped=True
             )
 
     async def _execute_disconnect(self) -> None:
