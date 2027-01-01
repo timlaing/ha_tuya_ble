@@ -1,0 +1,18 @@
+category: jtmspro
+product_id: jumqicobb9avmnph
+device_name: Fechadura Digital Biométrica Lyra WiFi
+model_name: EKMG-T5332
+manufacturer: EKAZA
+entities:
+  sensor:
+    - dp_id: 12
+      translation_key: battery
+      device_class: battery
+      unit: "%"
+      state_class: measurement
+      entity_category: diagnostic
+    - dp_id: 1
+      translation_key: unlock_fingerprint
+      icon: mdi:fingerprint
+      suggested_display_precision: 0
+      entity_category: diagnostic
