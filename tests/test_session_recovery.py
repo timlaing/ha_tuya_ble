@@ -255,6 +255,28 @@ async def test_stop_notifies_listeners_once_and_ignores_the_late_callback() -> N
     assert client.stopped == [CHARACTERISTIC_NOTIFY]
 
 
+async def _finish_reconnect_after_cleanup(
+    dev: TuyaBLEDevice,
+    reconnect_waiting: asyncio.Event,
+    release_disconnect: asyncio.Event,
+    events: list[str],
+) -> None:
+    """Check that the reconnect waits for the blocked disconnect to finish."""
+    reconnect: asyncio.Future[None] | asyncio.Future[bool] | None
+    if dev.keep_connection:
+        reconnect = dev._reconnect_task
+        assert reconnect is not None
+    else:
+        reconnect = asyncio.create_task(dev.update())
+    try:
+        await asyncio.wait_for(reconnect_waiting.wait(), 1)
+        assert events == ["connect 0"]
+        assert not reconnect.done()
+    finally:
+        release_disconnect.set()
+        await asyncio.wait_for(reconnect, 1)
+
+
 @pytest.mark.parametrize("idle_disconnect_delay", [None, 60.0])
 async def test_dropped_client_is_closed_before_the_next_connection(
     idle_disconnect_delay: float | None,
@@ -265,24 +287,29 @@ async def test_dropped_client_is_closed_before_the_next_connection(
     clients = [FakeBleakClient(), FakeBleakClient()]
     events: list[str] = []
     callbacks: list[Any] = []
+    release_disconnect = asyncio.Event()
+    reconnect_waiting = asyncio.Event()
     login_key = dev._login_key
     assert login_key is not None
     original_send = dev._int_send_packet_while_connected
 
-    def record_disconnect(index: int) -> None:
-        original_disconnect = clients[index].disconnect
+    original_disconnect = clients[0].disconnect
+    original_cleanup = dev._cleanup_discarded_clients
 
-        async def disconnect() -> None:
-            events.append(f"disconnect {index}")
-            await original_disconnect()
+    async def disconnect() -> None:
+        await release_disconnect.wait()
+        await original_disconnect()
+        events.append("disconnect 0")
 
-        clients[index].disconnect = disconnect  # type: ignore[method-assign]
-
-    for index in range(len(clients)):
-        record_disconnect(index)
+    async def cleanup() -> bool:
+        if callbacks:
+            reconnect_waiting.set()
+        return await original_cleanup()
 
     async def establish(*args: Any, **_kwargs: Any) -> FakeBleakClient:
         index = len(callbacks)
+        if index:
+            assert events == ["connect 0", "disconnect 0"]
         events.append(f"connect {index}")
         callbacks.append(args[3])
         return clients[index]
@@ -305,18 +332,17 @@ async def test_dropped_client_is_closed_before_the_next_connection(
     with (
         patch(ESTABLISH, side_effect=establish),
         patch.object(dev, "_int_send_packet_while_connected", side_effect=send),
+        patch.object(clients[0], "disconnect", side_effect=disconnect),
+        patch.object(dev, "_cleanup_discarded_clients", side_effect=cleanup),
     ):
         try:
             await dev.update()
             assert dev._is_ready()
 
             callbacks[0](clients[0])
-            if dev.keep_connection:
-                reconnect = dev._reconnect_task
-                assert reconnect is not None
-                await asyncio.wait_for(reconnect, 1)
-            else:
-                await dev.update()
+            await _finish_reconnect_after_cleanup(
+                dev, reconnect_waiting, release_disconnect, events
+            )
             assert cast(object, dev._client) is clients[1]
             assert dev._is_ready()
 
@@ -325,4 +351,5 @@ async def test_dropped_client_is_closed_before_the_next_connection(
             assert dev._is_ready()
             assert events == ["connect 0", "disconnect 0", "connect 1"]
         finally:
+            release_disconnect.set()
             await dev.stop()

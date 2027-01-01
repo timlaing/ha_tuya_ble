@@ -477,6 +477,8 @@ async def test_reload_lifecycle_restores_new_check_without_bluetooth(
         options={CONF_TOKEN_INFO: {"access_token": "synthetic"}},
     )
     deps = _patch_deps(hass, product_info=MagicMock())
+    deps["device"].idle_disconnect_delay = None
+    deps["coordinator"].poll_interval = 0
     manager = MagicMock()
     manager.get_cloud_device_by_uuid = AsyncMock(
         return_value=SimpleNamespace(
@@ -506,6 +508,7 @@ async def test_reload_lifecycle_restores_new_check_without_bluetooth(
                 )
             ).ble_unlock_check == MEMBER1_CHECK
             await flow.async_step_refresh_unlock_check({})
+            await hass.async_block_till_done()
             assert await async_unload_entry(hass, entry)
             deps["device"].stop.assert_awaited_once()
             assert await async_setup_entry(hass, entry)
